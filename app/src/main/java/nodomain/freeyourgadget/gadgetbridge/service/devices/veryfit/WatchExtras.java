@@ -1,0 +1,137 @@
+package nodomain.freeyourgadget.gadgetbridge.service.devices.veryfit;
+import android.app.Activity;
+import android.content.*;
+import android.net.Uri;
+import android.os.*;
+import android.widget.*;
+import java.util.*;
+import nodomain.freeyourgadget.gadgetbridge.model.NotificationSpec;
+
+public final class WatchExtras extends Activity {
+ private static volatile long deadline=SystemClock.elapsedRealtime()+1200000;
+ static void diagnostics(){deadline=SystemClock.elapsedRealtime()+1200000;}
+ public static void trace(String stage){
+  if(SystemClock.elapsedRealtime()<deadline)android.util.Log.i("W5Check","WA "+stage);
+ }
+ static WatchExtras visible;
+ static ArrayList<Uri> notes=new ArrayList<>();
+ static int index;
+ static String info="Sin consultar";
+ static volatile String imageStatus="Sin adjunto de WhatsApp comprobado en esta sesión";
+ static void mediaStatus(String label){
+  imageStatus=label;
+  Sound.h.post(()->{
+   if(visible!=null && visible.photoStatus!=null)visible.photoStatus.setText(label);
+  });
+ }
+ TextView photoStatus;
+ static Runnable after;
+ static long voiceUntil;
+ TextView state;
+ LinearLayout box;
+ static SharedPreferences prefs(Context c){return c.getSharedPreferences("watch5local",0);}
+ static void refresh(){
+  if(visible!=null)visible.runOnUiThread(()->{
+   if(visible==null)return;
+   visible.state.setText(info+"\n"+Sound.status+"\n"+(armed()?"Play del reloj · nota "+(index+1):"Play del reloj · música"));
+  });
+  if(!Folder.busy&&after!=null){Runnable r=after;after=null;r.run();}
+ }
+ static Uri paused; static int position;
+ static boolean armed(){return SystemClock.elapsedRealtime()<voiceUntil;}
+ static boolean control(Context c,int key){
+  if(android.os.Build.VERSION.SDK_INT>=33 && prefs(c).getBoolean("permanent",false))voiceUntil=Long.MAX_VALUE;
+  if(android.os.Build.VERSION.SDK_INT<33||(!armed()&&Sound.mp==null))return false;
+  if(key!=1&&key!=2&&key!=4&&key!=5)return false;
+  Sound.h.post(()->{
+   if(key==2){after=null;if(Sound.mp!=null && Sound.current!=null && Sound.mp.isPlaying()){paused=Sound.current;position=Sound.mp.getCurrentPosition();}Sound.stop("En pausa");return;}
+   if(key==4||key==5){after=null;paused=null;Sound.stop("Selección cambiada");index=Math.max(0,Math.min(notes.size()-1,index+(key==5?1:-1)));refresh();return;}
+   if(paused!=null){Sound.start(c.getApplicationContext(),paused);return;}
+   after=()->{if(!notes.isEmpty()&&armed())Sound.start(c.getApplicationContext(),notes.get(index));else Sound.show("Sin nota disponible");};
+   Folder.scan(c.getApplicationContext());
+  });
+  return true;
+ }
+ void button(String name,Runnable run){Button b=new Button(this);b.setText(name);b.setAllCaps(false);b.setOnClickListener(v->run.run());box.addView(b);}
+ void text(String msg){TextView t=new TextView(this);t.setText(msg);t.setTextSize(16);t.setPadding(0,28,0,20);box.addView(t);}
+ void option(String key,String label){CheckBox t=new CheckBox(this);t.setText(label);t.setChecked(prefs(this).getBoolean(key,false));t.setOnCheckedChangeListener((v,on)->{prefs(this).edit().putBoolean(key,on).apply();if(key.equals("permanent")){voiceUntil=on?Long.MAX_VALUE:0;refresh();}});box.addView(t);}
+ public void onCreate(Bundle b){
+  super.onCreate(b);getWindow().addFlags(8192);
+  ScrollView sc=new ScrollView(this);box=new LinearLayout(this);box.setOrientation(1);box.setPadding(48,110,48,110);sc.addView(box);setContentView(sc);
+  text("Realme Watch 5  /  WhatsApp");
+  if(Build.VERSION.SDK_INT<33){text("Requiere Android 13 o posterior");return;}
+  state=new TextView(this);state.setTextSize(18);box.addView(state);
+  button("Diagnóstico técnico durante 20 minutos",()->{deadline=SystemClock.elapsedRealtime()+1200000;trace("start");Sound.show("Diagnóstico activo");});
+  button("Finalizar diagnóstico",()->{deadline=0;Sound.show("Diagnóstico detenido");});
+  text("Versión 7 · Fotos, stickers y respuestas");
+  text(prefs(this).getString("lastFaceInventory","Para consultar el espacio de esferas, abre el gestor de aplicaciones del reloj."));
+  option("plainHearts","Si falta el corazón rojo, describir 💖 y 💟 en español");
+  button("Probar emojis, stickers, GIF y JPEG",()->WatchDemo.media(this));
+  button("Probar sol, texto y montaña",()->WatchDemo.run(this));
+  text("Los avisos de prueba son locales. Una respuesta al texto de prueba se queda en este teléfono.");
+  text(prefs(this).getBoolean("localReply",false)?"Última prueba · respuesta recibida":"Sin respuesta local confirmada");
+  text("Activa las fotos solo si el historial conserva los tres iconos por separado. El reloj puede guardar cada imagen en su lista de aplicaciones. Desactivar impide envíos nuevos. No borra las imágenes del reloj.");
+  option("v5Photos","Enviar la imagen adjunta por WhatsApp cuando Android la permita");
+  option("fillPhoto","Acercar al centro y llenar el icono. Se recortan los bordes de imágenes rectangulares.");
+  text("El reloj pide 60 × 60 píxeles. Se eliminan los márgenes transparentes. Desmarca el acercamiento para mantener la foto completa.");
+  text("Registro del reloj · "+prefs(this).getInt("registry7",0)+" recursos. Se omiten identificadores ocupados o que puedan seguir en el historial.");
+  text("Vista ampliada · Las imágenes privadas están bloqueadas. Sin Bluetooth podría quedar la foto en la pantalla. Los controles de abajo solo afectan a las pruebas locales.");
+  for(String label:new String[]{"Ampliar fotografías privadas","Ampliar stickers privados"}){
+   CheckBox locked=new CheckBox(this);locked.setEnabled(false);locked.setText(label);box.addView(locked);
+  }
+  text("Duración de la vista");
+  RadioGroup times=new RadioGroup(this);
+  for(int n:new int[]{5,10,15,20,30}){
+   RadioButton x=new RadioButton(this);x.setId(android.view.View.generateViewId());x.setText(n+" segundos");times.addView(x);
+   x.setChecked(prefs(this).getInt("seconds7",15)==n);
+   x.setOnClickListener(z->prefs(this).edit().putInt("seconds7",n).apply());
+  }
+  box.addView(times);
+  option("crop7","Llenar pantalla recortando al centro. Desactivado muestra la imagen completa con fondo negro.");
+  button("Probar selección desde el reloj",()->sendBroadcast(new Intent("watchlab.v7.PICK").setClass(this,WatchDemo.class)));
+  for(int k=0;k<4;k++){
+   int card=k;
+   button("Prueba · "+new String[]{"Horizontal","Vertical","Cuadrada","Sticker transparente"}[k],()->WatchTrial.show(card));
+  }
+  photoStatus=new TextView(this);photoStatus.setTextSize(16);photoStatus.setText(imageStatus);box.addView(photoStatus);
+  option("nativeWA","Usar el identificador alternativo de WhatsApp");
+  text("Personaliza hasta 10 respuestas en Ajustes del reloj → Notificaciones → Respuestas predefinidas.");
+  text("Notas locales de WhatsApp. Selecciona WhatsApp Voice Notes. Play inicia la última nota, Siguiente selecciona una anterior y Pausa detiene. El reloj debe estar conectado para llamadas.");
+  button("Elegir carpeta de notas",()->startActivityForResult(Folder.pick(),7));
+  text("Si Android no ofrece el altavoz, pulsa Elegir salida y toca realme Watch 5 BT en Dispositivos conectados. El selector usa hasta 30 segundos de audio silencioso, sin llamada ni micrófono.");
+  button("Elegir salida del reloj",()->{
+   if(Sound.selectRoute(this)){
+    try{startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));}
+    catch(RuntimeException e){Sound.stop("No se pudo abrir Ajustes");}
+   }
+  });
+  button("Escuchar la nota Opus de prueba · 7 segundos",()->Sound.sample(this));
+  button("Probar un tono en el reloj",()->Sound.start(this,null));
+  button("Usar el mando para notas durante 10 min",()->{voiceUntil=SystemClock.elapsedRealtime()+600000;index=0;Folder.scan(this);refresh();});
+  option("permanent","Reservar Play del reloj para notas hasta desactivarlo. Puede sonar audio privado.");
+  button("Detener y volver a música",()->{prefs(this).edit().putBoolean("permanent",false).apply();paused=null;voiceUntil=0;after=null;Sound.stop("Música");recreate();});
+  option("pages","Dividir textos largos y limitar avisos repetidos");
+  button("Aviso Android de prueba",()->{
+   android.app.NotificationManager m=getSystemService(android.app.NotificationManager.class);
+   m.createNotificationChannel(new android.app.NotificationChannel("watch5_test","Prueba Watch 5",3));
+   m.notify(57451,new android.app.Notification.Builder(this,"watch5_test").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(getString(nodomain.freeyourgadget.gadgetbridge.R.string.test_notification)).setContentText("Watch 5 · Android → VeryFit").setTimeoutAfter(60000).build());
+  });
+  button("Limpiar miniaturas locales de más de un minuto",()->{
+   java.io.File[] files=new java.io.File(getCacheDir(),"notification-pictures").listFiles();int count=0;
+   if(files!=null)for(java.io.File f:files)if(f.isFile()&&f.getName().matches("[0-9]+")&&System.currentTimeMillis()-f.lastModified()>60000&&f.delete())count++;
+   Sound.show("Miniaturas eliminadas · "+count);
+  });
+  text("Los avisos solo incluyen el contenido entregado por Android. Usa las respuestas rápidas de Gadgetbridge para responder.");
+ }
+
+ public void onResume(){super.onResume();if(Build.VERSION.SDK_INT>=33){visible=this;if(prefs(this).getBoolean("permanent",false))voiceUntil=Long.MAX_VALUE;Folder.scan(this);refresh();}}
+ public void onPause(){visible=null;super.onPause();}
+ public void onActivityResult(int req,int result,Intent data){
+  super.onActivityResult(req,result,data);
+  if(req==7&&result==RESULT_OK&&data!=null&&Folder.valid(data.getData())){
+   getContentResolver().takePersistableUriPermission(data.getData(),Intent.FLAG_GRANT_READ_URI_PERMISSION);Folder.scan(this);
+  }
+ }
+}
+
+

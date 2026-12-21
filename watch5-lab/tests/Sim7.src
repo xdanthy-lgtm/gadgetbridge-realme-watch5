@@ -1,0 +1,78 @@
+class Handler {
+ Handler(Object o){}
+ Runnable later;
+ void post(Runnable f){f.run();}
+ void postDelayed(Runnable f,long ms){later=f;}
+ void removeCallbacksAndMessages(Object o){later=null;}
+}
+class Looper {static Object getMainLooper(){return null;}}
+class SharedPreferences extends HashMap<String,Object>{
+ boolean contains(String k){return containsKey(k);}
+ boolean getBoolean(String k,boolean def){return def;}
+ String getString(String k,String def){return (String)getOrDefault(k,def);}
+ int getInt(String k,int def){return (int)getOrDefault(k,def);}
+ SharedPreferences edit(){return this;}
+ SharedPreferences putInt(String k,int x){put(k,x);return this;}
+ SharedPreferences putString(String k,String x){put(k,x);return this;}
+ public SharedPreferences remove(String k){super.remove(k);return this;}
+ boolean commit(){return true;}
+}
+class WatchExtras {
+ static SharedPreferences prefs=new SharedPreferences();
+ static SharedPreferences prefs(Object c){return prefs;}
+ static void diagnostics(){}
+ static void trace(String msg){}
+}
+class VeryFitSupport {
+ int deletes,selects,writes;boolean online=true;
+ VeryFitSupport getContext(){return this;}
+ VeryFitSupport getDevice(){return this;}
+ String getAddress(){return "lab";}
+ boolean isInitialized(){return online;}
+ boolean trialReady(){return online;}
+ void queryWatchfaces(){}
+ void trialSelect(){selects++;}
+ void trialDelete(){deletes++;}
+ boolean trialRoom(int size){return true;}
+ VeryFitSupport getAssets(){return this;}
+ InputStream open(String f)throws Exception{return new FileInputStream("gadgetbridge/app/src/main/assets/"+f);}
+ void trialSend(byte[] d,int size){writes++;}
+}
+public class Sim7{
+ static void check(boolean ok){if(!ok)throw new AssertionError();}
+ static String copy="static_10.iwf",start="cw7.iwf";
+ static byte[] list(String active,int bytes){
+  int n=bytes==0?9:10;
+  var b=java.nio.ByteBuffer.allocate(63+40*n).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+  b.position(5);b.put(active.getBytes());b.putInt(46,9000000-bytes);b.put(62,(byte)n);
+  for(int i=0;i<n;i++){b.position(73+40*i);b.put((i==9?copy:"cw"+(i+1)+".iwf").getBytes());}
+  return b.array();
+ }
+ public static void main(String[] args){
+  for(int mode=0;mode<=8;mode++){
+   WatchExtras.prefs.clear();VeryFitSupport s=new VeryFitSupport();WatchTrial w=new WatchTrial(s);
+   w.connected();WatchTrial.show(mode%4);
+   byte[] initial=list(start,0);w.list(initial);w.result(new byte[]{0,1});w.list(initial);
+   check(s.writes==1);int size=w.bytes;
+   byte[] displayed=list(copy,size), restored=list(start,size);
+   if(mode!=1 && mode!=2){
+    w.sent(true);w.list(displayed);check(w.viewing());
+    WatchTrial.show(2);check(s.writes==1);
+   }
+   if(mode==0){w.h.later.run();}
+   else {w.reset();w=new WatchTrial(s);w.connected();w.h.later.run();}
+   if(mode==1){w.list(initial);check(s.deletes==0&&!w.busy());continue;}
+   if(mode==3){w.list(list(copy,size+1));check(!w.busy()&&s.deletes==0);continue;}
+   if(mode==4){w.list(list("cw1.iwf",size));check(s.selects==1&&s.deletes==0);continue;}
+   w.list(displayed);check(s.selects==2&&w.original.equals(start));
+   if(mode==5){w.result(new byte[]{1,1});check(!w.busy()&&s.deletes==0);continue;}
+   w.result(new byte[]{0,1});
+   if(mode==6)restored[63+40*9]=42;
+   w.list(restored);
+   if(mode==2||mode==6){check(s.deletes==0);continue;}
+   check(s.deletes==1);w.result(new byte[]{0,2});w.list(initial);
+   check(!w.busy()&&!WatchExtras.prefs.contains(w.key));
+  }
+  System.out.println("9 recovery simulations passed");
+ }
+}
