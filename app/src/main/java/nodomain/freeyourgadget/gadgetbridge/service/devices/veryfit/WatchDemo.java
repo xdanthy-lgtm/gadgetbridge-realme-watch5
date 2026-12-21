@@ -9,11 +9,14 @@ import android.os.*;
 import androidx.core.content.FileProvider;
 import java.io.*;
 
-/** Only local fixtures, with a local RemoteInput destination. No external recipient. */
+/** Synthetic fixtures. The landscape has no reply action, text input or external recipient. */
 public final class WatchDemo extends BroadcastReceiver {
     public static final String CHANNEL="watch5_test";
     private static final String ACTION="watchlab.v5.CHECK";
     private static final String RESPONSE="watchlab.v5.LOCAL_REPLY";
+    private static final int LANDSCAPE_ID = 58409;
+    private static final String EXPAND = "watchlab.v71.EXPAND";
+    private static final String CLOSE = "watchlab.v71.CLOSE";
     private static long last;
     public static int number(Context c,String pkg,Notification n) {
         if(!c.getPackageName().equals(pkg)||!CHANNEL.equals(n.getChannelId()))return 0;
@@ -27,7 +30,7 @@ public final class WatchDemo extends BroadcastReceiver {
             WatchExtras.trace("test remoteInput="+received);
             if(received) WatchExtras.prefs(c).edit().putBoolean("localReply",true).apply();
         } else if(ACTION.equals(i.getAction()))run(c);
-        else if("watchlab.v7.PICK".equals(i.getAction())){WatchExtras.diagnostics();post(c,9);}
+        else if("watchlab.v7.PICK".equals(i.getAction()))landscape(c, false);
         else if("watchlab.v7.CARD".equals(i.getAction()))WatchTrial.show(i.getIntExtra("card",-1));
         else if("watchlab.v7.EMOJI".equals(i.getAction())){WatchExtras.diagnostics();post(c,4);Sound.h.postDelayed(()->post(c,5),5000);}
         else if("watchlab.v61.TRIAL".equals(i.getAction()))WatchTrial.start(false);
@@ -37,6 +40,70 @@ public final class WatchDemo extends BroadcastReceiver {
             Sound.selectRoute(c.getApplicationContext());
         else if("watchlab.v5.OPUS".equals(i.getAction()) && Build.VERSION.SDK_INT>=33 && Sound.mp==null)
             Sound.sample(c.getApplicationContext());
+    }
+
+    /** The receiver is private. Its only argument identifies a pending synthetic test. */
+    public static final class LandscapeAction extends BroadcastReceiver {
+        @Override public void onReceive(Context context, Intent intent) {
+            String action = intent.getAction();
+            if (EXPAND.equals(action) || CLOSE.equals(action)) {
+                WatchTrial.notificationAction(intent.getStringExtra("test"), EXPAND.equals(action));
+            }
+        }
+    }
+
+    private static PendingIntent landscapeIntent(Context context, String token, String action) {
+        Intent intent = new Intent(context, LandscapeAction.class).setAction(action).putExtra("test", token);
+        return PendingIntent.getBroadcast(context, LANDSCAPE_ID, intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_CANCEL_CURRENT);
+    }
+
+    static void cancelLandscape(Context context) {
+        context.getSystemService(NotificationManager.class).cancel(LANDSCAPE_ID);
+    }
+
+    static void landscape(Context context, boolean fromWatch) {
+        if (Build.VERSION.SDK_INT < 33) return;
+        WatchExtras.diagnostics();
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Prueba Watch 5", 3));
+        NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
+        if (!manager.areNotificationsEnabled() || channel == null ||
+                channel.getImportance() == NotificationManager.IMPORTANCE_NONE) {
+            WatchExtras.trialStatus("Android tiene bloqueados los avisos de prueba.");
+            return;
+        }
+        String token = WatchTrial.invite(fromWatch);
+        if (token == null) return;
+        // Use the embedded IWF preview. This notification has no URI, RemoteInput or content intent.
+        try (InputStream input = context.getAssets().open("watch5/demo.png")) {
+            Bitmap preview = BitmapFactory.decodeStream(input);
+            if (preview == null) throw new IOException("Missing preview");
+            Bundle extras = new Bundle();
+            extras.putInt("watchlab_fixture", 9);
+            Notification.Action expand = new Notification.Action.Builder(null, "Ampliar",
+                    landscapeIntent(context, token, EXPAND)).setAllowGeneratedReplies(false).build();
+            Notification notification = new Notification.Builder(context, CHANNEL)
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle("Paisaje · Watch 5")
+                    .setContentText("Paisaje sintético · prueba local")
+                    .setStyle(new Notification.BigPictureStyle().bigPicture(preview))
+                    .addExtras(extras)
+                    .addAction(expand)
+                    .setAllowSystemGeneratedContextualActions(false)
+                    .setDeleteIntent(landscapeIntent(context, token, CLOSE))
+                    .setTimeoutAfter(WatchLandscape.TIMEOUT_MS)
+                    .build();
+            manager.notify(LANDSCAPE_ID, notification);
+            WatchExtras.trace("test post=9 action=local find=" + fromWatch);
+            WatchExtras.trialStatus(fromWatch
+                    ? "Durante 60 s usa Buscar teléfono una vez en el reloj o Ampliar en el aviso del Pixel."
+                    : "Pulsa Ampliar en el aviso de Paisaje del Pixel en los próximos 60 s.");
+        } catch (IOException | RuntimeException e) {
+            WatchTrial.notificationAction(token, false);
+            WatchExtras.trialStatus("No se pudo publicar el aviso de prueba.");
+            WatchExtras.trace("landscape error=" + e.getClass().getSimpleName());
+        }
     }
     static void media(Context c) {
         long now=SystemClock.elapsedRealtime();
@@ -87,16 +154,18 @@ public final class WatchDemo extends BroadcastReceiver {
         try {
             NotificationManager nm=c.getSystemService(NotificationManager.class);
             nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Prueba Watch 5",3));
-            Intent target=new Intent(c,WatchDemo.class).setAction(RESPONSE);
-            PendingIntent reply=PendingIntent.getBroadcast(c,58400+step,target,
-                    PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_MUTABLE);
-            Notification.Action local=new Notification.Action.Builder(null,"Prueba local",reply)
-                    .addRemoteInput(new RemoteInput.Builder("local").setLabel("Prueba local").build()).build();
             Bundle extras=new Bundle();extras.putInt("watchlab_fixture",step);
             Notification.Builder b=new Notification.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
                     .setContentTitle(c.getString(nodomain.freeyourgadget.gadgetbridge.R.string.test_notification))
                     .setContentText(step==2?"Texto intermedio":":camera: Envió una foto")
-                    .setOnlyAlertOnce(true).addExtras(extras).addAction(local).setTimeoutAfter(300000);
+                    .setOnlyAlertOnce(true).addExtras(extras).setTimeoutAfter(300000);
+            if (step != 9) {
+                Intent target=new Intent(c,WatchDemo.class).setAction(RESPONSE);
+                PendingIntent reply=PendingIntent.getBroadcast(c,58400+step,target,
+                        PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_MUTABLE);
+                b.addAction(new Notification.Action.Builder(null,"Prueba local",reply)
+                        .addRemoteInput(new RemoteInput.Builder("local").setLabel("Prueba local").build()).build());
+            }
             if(step==1 || step==3){
                 File dir=new File(c.getCacheDir(),"images");dir.mkdirs();
                 File file=new File(dir,step==1?"w5-sun.png":"w5-mountain.png");
@@ -119,7 +188,7 @@ public final class WatchDemo extends BroadcastReceiver {
             if(step>=6){
                 String fileName=new String[]{"star.webp","ball.webp","square.gif","landscape.jpg"}[step-6];
                 String mime=new String[]{"image/webp","image/webp","image/gif","image/jpeg"}[step-6];
-                String text=step==9?"Ampliar · pulsa una respuesta rápida local":step==8?"Envió un GIF":"💟 Envió un sticker";
+                String text=step==9?"Paisaje sintético · prueba local":step==8?"Envió un GIF":"💟 Envió un sticker";
                 File dir=new File(c.getCacheDir(),"images");dir.mkdirs();
                 File file=new File(dir,"w5-"+fileName);
                 try(InputStream in=c.getAssets().open("watch5/"+fileName);FileOutputStream out=new FileOutputStream(file)){
@@ -132,7 +201,8 @@ public final class WatchDemo extends BroadcastReceiver {
                   .addMessage(new Notification.MessagingStyle.Message(text,System.currentTimeMillis(),author).setData(mime,u)));
             }
             WatchExtras.trace("test post="+step);
-            nm.notify(58400+step,b.build());
+            // A scheduled gallery sample must not replace an interactive landscape.
+            nm.notify(step==9 ? 58419 : 58400+step,b.build());
         }catch(Exception e){WatchExtras.trace("test error="+e.getClass().getSimpleName());}
     }
 }

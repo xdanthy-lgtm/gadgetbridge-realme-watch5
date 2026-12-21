@@ -1503,6 +1503,7 @@
 
     <receiver android:name=".service.devices.veryfit.WatchDemo"
         android:permission="android.permission.DUMP" android:exported="true" />
+    <receiver android:name=".service.devices.veryfit.WatchDemo$LandscapeAction" android:exported="false" />
     <receiver android:name=".service.devices.veryfit.WatchImport" android:permission="nodomain.freeyourgadget.gadgetbridge.watchlab.IMPORT" android:exported="true"/>
         <activity android:name=".service.devices.veryfit.WatchExtras" android:exported="false" android:label="Watch 5 · WhatsApp"/>
     </application>

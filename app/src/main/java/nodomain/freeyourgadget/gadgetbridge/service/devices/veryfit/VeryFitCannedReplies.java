@@ -46,7 +46,6 @@ class VeryFitCannedReplies {
     private static final Logger LOG = LoggerFactory.getLogger(VeryFitCannedReplies.class);
 
     private static final String PREF_REPLY = "canned_reply_";
-    private static final int PREF_REPLY_SLOTS = 16;
     private static final int REMEMBERED = 10;
     /** The watch answers the outcome with the pick again; that is not a second pick. */
     private static final long ECHO_WINDOW_MS = 3000;
@@ -69,7 +68,7 @@ class VeryFitCannedReplies {
     /** The list as the settings screen holds it, empty slots left out, which is how it was sent. */
     static List<String> fromPrefs(final DevicePrefs prefs) {
         final List<String> replies = new ArrayList<>();
-        for (int i = 1; i <= PREF_REPLY_SLOTS && replies.size() < VeryFitConstants.REPLY_SLOTS; i++) {
+        for (int i = 1; i <= VeryFitConstants.REPLY_SLOTS; i++) {
             final String reply = prefs.getString(PREF_REPLY + i, null);
             if (!StringUtils.isNullOrEmpty(reply)) {
                 replies.add(reply);
@@ -78,11 +77,21 @@ class VeryFitCannedReplies {
         return replies;
     }
 
-    void remember(final NotificationSpec spec) {
+    synchronized void remember(final NotificationSpec spec) {
+        if (support.watch5() && (spec.getId() < 0 || WatchLandscape.CHANNEL.equals(spec.getChannelId()))) {
+            notifications.remove(spec.getId());
+            return;
+        }
         notifications.put(spec.getId(), spec);
     }
 
-    void onCallState(final CallSpec spec) {
+    synchronized void reset() {
+        notifications.clear();
+        callNumber = null;
+        lastPick = null;
+    }
+
+    synchronized void onCallState(final CallSpec spec) {
         if (spec.getCommand() == CallSpec.CALL_INCOMING) {
             callNumber = spec.getNumber();
         } else if (spec.getCommand() == CallSpec.CALL_END || spec.getCommand() == CallSpec.CALL_REJECT) {
@@ -90,7 +99,7 @@ class VeryFitCannedReplies {
         }
     }
 
-    void onPick(final byte[] payload) {
+    synchronized void onPick(final byte[] payload) {
         if (payload.length < VeryFitConstants.LINK_REPLY_LEN) {
             LOG.debug("Reply outcome acknowledged: {}", GB.hexdump(payload));
             return;
@@ -105,8 +114,9 @@ class VeryFitCannedReplies {
 
         final int id = (pick[2] & 0xff) | ((pick[3] & 0xff) << 8) | ((pick[4] & 0xff) << 16) | ((pick[5] & 0xff) << 24);
         final int slot = pick[6] & 0xff;
-        if(id!=0 && support.localImageAction(notifications.get(id))){
-            support.sendReplyOutcome(true,pick);
+        if (support.watch5() && (id < 0 || (id != 0 && !notifications.containsKey(id)))) {
+            WatchExtras.trace("quick reply rejected: local or unknown id");
+            support.sendReplyOutcome(false, pick);
             return;
         }
         final List<String> replies = fromPrefs(support.getDevicePrefs());
@@ -116,6 +126,11 @@ class VeryFitCannedReplies {
             return;
         }
         final String reply = replies.get(slot - 1);
+        if (support.watch5() && WatchLandscape.reservedLabel(reply)) {
+            // Do not dispatch a hand-configured local label to an app or to SMS.
+            support.sendReplyOutcome(false, pick);
+            return;
+        }
         LOG.info("Watch picked reply {} for notification {}", slot, id);
 
         final GBDeviceEventNotificationControl event = new GBDeviceEventNotificationControl();
@@ -151,7 +166,7 @@ class VeryFitCannedReplies {
         }
         if (spec.getAttachedActions() != null) {
             for (final NotificationSpec.Action action : spec.getAttachedActions()) {
-                if (action.isReply()) {
+                if (action != null && action.isReply()) {
                     event.handle = action.getHandle();
                     return true;
                 }

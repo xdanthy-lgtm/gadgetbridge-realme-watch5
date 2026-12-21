@@ -5,7 +5,6 @@ import android.net.Uri;
 import android.os.*;
 import android.widget.*;
 import java.util.*;
-import nodomain.freeyourgadget.gadgetbridge.model.NotificationSpec;
 
 public final class WatchExtras extends Activity {
  private static volatile long deadline=SystemClock.elapsedRealtime()+1200000;
@@ -25,6 +24,29 @@ public final class WatchExtras extends Activity {
   });
  }
  TextView photoStatus;
+ private static volatile String trialInfo="Sin prueba de pantalla completa en esta sesión.";
+ private TextView trialView;
+ static void trialStatus(String message) {
+  trialInfo=message;
+  Sound.h.post(()->{
+   if(visible!=null && visible.trialView!=null)visible.trialView.setText(trialInfo);
+  });
+ }
+ private void confirmLandscape(boolean notification) {
+  boolean offerWatch=notification && WatchTrial.canUseFindPhone();
+  String message=notification
+    ? "Se enviará un aviso sintético. Mira el reloj antes de tocar Ampliar en el aviso del Pixel."
+    : "Mira el reloj antes de iniciar la transferencia.";
+  message+="\n\nEl paisaje de 390 × 450 se mostrará durante 20 segundos. Mantén Bluetooth conectado para restaurar la carátula anterior y retirar la copia de prueba.";
+  if(offerWatch)message+="\n\nSi eliges «También desde el reloj», la primera pulsación en Buscar teléfono durante 60 segundos ampliará el paisaje sin hacer sonar el móvil. Cierra el aviso para cancelar.";
+  android.app.AlertDialog.Builder dialog=new android.app.AlertDialog.Builder(this)
+    .setTitle("Paisaje de prueba").setMessage(message).setNegativeButton("Cancelar",null)
+    .setPositiveButton(notification?"Aviso en el Pixel":"Iniciar transferencia",(d,which)->{
+     if(notification)WatchDemo.landscape(this,false);else WatchTrial.start(false);
+    });
+  if(offerWatch)dialog.setNeutralButton("También desde el reloj",(d,which)->WatchDemo.landscape(this,true));
+  dialog.show();
+ }
  static Runnable after;
  static long voiceUntil;
  TextView state;
@@ -63,7 +85,7 @@ public final class WatchExtras extends Activity {
   state=new TextView(this);state.setTextSize(18);box.addView(state);
   button("Diagnóstico técnico durante 20 minutos",()->{deadline=SystemClock.elapsedRealtime()+1200000;trace("start");Sound.show("Diagnóstico activo");});
   button("Finalizar diagnóstico",()->{deadline=0;Sound.show("Diagnóstico detenido");});
-  text("Versión 7 · Fotos, stickers y respuestas");
+  text("Versión 7.1 · Fotos, stickers y respuestas");
   text(prefs(this).getString("lastFaceInventory","Para consultar el espacio de esferas, abre el gestor de aplicaciones del reloj."));
   option("plainHearts","Si falta el corazón rojo, describir 💖 y 💟 en español");
   button("Probar emojis, stickers, GIF y JPEG",()->WatchDemo.media(this));
@@ -73,13 +95,19 @@ public final class WatchExtras extends Activity {
   text("Activa las fotos solo si el historial conserva los tres iconos por separado. El reloj puede guardar cada imagen en su lista de aplicaciones. Desactivar impide envíos nuevos. No borra las imágenes del reloj.");
   option("v5Photos","Enviar la imagen adjunta por WhatsApp cuando Android la permita");
   option("fillPhoto","Acercar al centro y llenar el icono. Se recortan los bordes de imágenes rectangulares.");
-  text("El reloj pide 60 × 60 píxeles. Se eliminan los márgenes transparentes. Desmarca el acercamiento para mantener la foto completa.");
+  text("La miniatura usa 60 × 60 píxeles. Se eliminan los márgenes transparentes. Desmarca el acercamiento para mantener la foto completa.");
   text("Registro del reloj · "+prefs(this).getInt("registry7",0)+" recursos. Se omiten identificadores ocupados o que puedan seguir en el historial.");
-  text("Vista ampliada · Las imágenes privadas están bloqueadas. Sin Bluetooth podría quedar la foto en la pantalla. Los controles de abajo solo afectan a las pruebas locales.");
+  text("Vista ampliada · La ampliación de imágenes privadas está bloqueada. Sin Bluetooth el paisaje puede quedar en pantalla hasta la reconexión. Los controles de abajo solo afectan a las pruebas locales.");
   for(String label:new String[]{"Ampliar fotografías privadas","Ampliar stickers privados"}){
    CheckBox locked=new CheckBox(this);locked.setEnabled(false);locked.setText(label);box.addView(locked);
   }
-  text("Duración de la vista");
+  text("Paisaje sintético · 390 × 450 · 20 segundos. No uses respuestas rápidas para ampliar.");
+  button("Probar imagen a pantalla completa",()->confirmLandscape(false));
+  button("Probar notificación multimedia con opción Ampliar",()->confirmLandscape(true));
+  button("Restaurar carátula original",WatchTrial::restore);
+  button("Limpiar exclusivamente la carátula temporal de prueba",WatchTrial::clean);
+  trialView=new TextView(this);trialView.setTextSize(16);trialView.setText(trialInfo);box.addView(trialView);
+  text("Duración de las otras cuatro tarjetas de prueba");
   RadioGroup times=new RadioGroup(this);
   for(int n:new int[]{5,10,15,20,30}){
    RadioButton x=new RadioButton(this);x.setId(android.view.View.generateViewId());x.setText(n+" segundos");times.addView(x);
@@ -88,7 +116,6 @@ public final class WatchExtras extends Activity {
   }
   box.addView(times);
   option("crop7","Llenar pantalla recortando al centro. Desactivado muestra la imagen completa con fondo negro.");
-  button("Probar selección desde el reloj",()->sendBroadcast(new Intent("watchlab.v7.PICK").setClass(this,WatchDemo.class)));
   for(int k=0;k<4;k++){
    int card=k;
    button("Prueba · "+new String[]{"Horizontal","Vertical","Cuadrada","Sticker transparente"}[k],()->WatchTrial.show(card));
@@ -121,10 +148,10 @@ public final class WatchExtras extends Activity {
    if(files!=null)for(java.io.File f:files)if(f.isFile()&&f.getName().matches("[0-9]+")&&System.currentTimeMillis()-f.lastModified()>60000&&f.delete())count++;
    Sound.show("Miniaturas eliminadas · "+count);
   });
-  text("Los avisos solo incluyen el contenido entregado por Android. Usa las respuestas rápidas de Gadgetbridge para responder.");
+  text("Los avisos solo incluyen el contenido entregado por Android. Una respuesta rápida en una conversación real puede enviar un mensaje.");
  }
 
- public void onResume(){super.onResume();if(Build.VERSION.SDK_INT>=33){visible=this;if(prefs(this).getBoolean("permanent",false))voiceUntil=Long.MAX_VALUE;Folder.scan(this);refresh();}}
+ public void onResume(){super.onResume();if(Build.VERSION.SDK_INT>=33){visible=this;trialView.setText(trialInfo);if(prefs(this).getBoolean("permanent",false))voiceUntil=Long.MAX_VALUE;Folder.scan(this);refresh();}}
  public void onPause(){visible=null;super.onPause();}
  public void onActivityResult(int req,int result,Intent data){
   super.onActivityResult(req,result,data);

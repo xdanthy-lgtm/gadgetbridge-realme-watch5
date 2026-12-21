@@ -19,3 +19,7 @@ packed=iwf.pack_file(raw)
 assert iwf.unpack_file(packed)==raw
 (root.parent/'app/src/main/assets/watch5/demo.iwf').write_bytes(raw)
 print("GTX10 synthetic",len(raw),len(packed))
+# The Android notification displays the preview from this exact IWF, decoded without a media URI.
+preview=layout["preview"]
+iwf_pic.save_png(root.parent/'app/src/main/assets/watch5/demo.png',
+                 iwf_pic.member_rows(preview,dict(members)[preview]),False)

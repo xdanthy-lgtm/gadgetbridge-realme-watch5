@@ -562,7 +562,10 @@ public class NotificationListener extends NotificationListenerService {
         notificationSpec.setBody(replacedText.getBody());
 
         NotificationCompat.WearableExtender wearableExtender = new NotificationCompat.WearableExtender(notification);
-        List<NotificationCompat.Action> wearableActions = wearableExtender.getActions();
+        // The landscape has a phone-only, immutable action. Never put it into the action
+        // lookup used for wearable replies, including the fallback for custom actions.
+        List<NotificationCompat.Action> wearableActions = fixture == 9
+                ? java.util.Collections.emptyList() : wearableExtender.getActions();
 
         // Some apps such as Telegram send both a group + normal notifications, which would get sent in duplicate to the devices
         // Others only send the group summary, so they need to be whitelisted
@@ -602,7 +605,7 @@ public class NotificationListener extends NotificationListenerService {
             }
         }
 
-        if (!hasWearableActions && notification.actions != null) {
+        if (fixture != 9 && !hasWearableActions && notification.actions != null) {
             // If no wearable actions are sent, fallback to normal custom actions
             for (final Notification.Action act : notification.actions) {
                 final NotificationSpec.Action customAction = new NotificationSpec.Action();
@@ -641,12 +644,15 @@ public class NotificationListener extends NotificationListenerService {
         muteAction.setType(NotificationSpec.Action.TYPE_SYNTHETIC_MUTE);
         notificationSpec.getAttachedActions().add(muteAction);
 
-        mNotificationHandleLookup.add(notificationSpec.getId(), sbn.getPostTime()); // for both DISMISS and OPEN
-        mPackageLookup.add(notificationSpec.getId(), sbn.getPackageName()); // for MUTE
+        if (fixture != 9) {
+            mNotificationHandleLookup.add(notificationSpec.getId(), sbn.getPostTime()); // for both DISMISS and OPEN
+            mPackageLookup.add(notificationSpec.getId(), sbn.getPackageName()); // for MUTE
+        }
 
         if(fixture!=0) {
             notificationSpec.setTitle(WatchDemo.title(fixture));
-            notificationSpec.setSourceName("WhatsApp");
+            notificationSpec.setSourceName(fixture == 9 ? "Watch 5" : "WhatsApp");
+            if (fixture == 9) notificationSpec.setAttachedActions(null);
             notificationSpec.setChannelId("watch5_fixture_"+fixture);
         }
         if (WatchMedia.collect(this,notification,notificationSpec.getId(),fixture!=0)) {
@@ -664,7 +670,7 @@ public class NotificationListener extends NotificationListenerService {
         } else {
             notificationOldRepeatPrevention.put(source, notification.when);
         }
-        notificationsActive.add(notificationSpec.getId());
+        if (fixture != 9) notificationsActive.add(notificationSpec.getId());
         // NOTE for future developers: this call goes to implementations of DeviceService.onNotification(NotificationSpec), like in GBDeviceService
         // this does NOT directly go to implementations of DeviceSupport.onNotification(NotificationSpec)!
         WatchExtras.trace("forward title="+(notificationSpec.getTitle()!=null)+" text="+(notificationSpec.getBody()!=null)+" messaging="+(notificationSpec.getConversationBody()!=null));
