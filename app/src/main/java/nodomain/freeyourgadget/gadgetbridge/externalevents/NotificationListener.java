@@ -27,6 +27,7 @@ import android.app.ActivityOptions;
 import android.app.Notification;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.veryfit.WatchExtras;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.veryfit.WatchMedia;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.veryfit.WatchVoice;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.veryfit.WatchDemo;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -674,6 +675,7 @@ public class NotificationListener extends NotificationListenerService {
         // NOTE for future developers: this call goes to implementations of DeviceService.onNotification(NotificationSpec), like in GBDeviceService
         // this does NOT directly go to implementations of DeviceSupport.onNotification(NotificationSpec)!
         WatchExtras.trace("forward title="+(notificationSpec.getTitle()!=null)+" text="+(notificationSpec.getBody()!=null)+" messaging="+(notificationSpec.getConversationBody()!=null));
+        WatchVoice.capture(sbn.getPackageName(), notification, notificationSpec.getId(), sbn.getKey());
         GBApplication.deviceService().onNotification(notificationSpec);
 
     }

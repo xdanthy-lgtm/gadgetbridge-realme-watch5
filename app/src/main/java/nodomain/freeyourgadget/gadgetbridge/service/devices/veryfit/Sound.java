@@ -18,7 +18,7 @@ class Sound {
  // Android can keep connected watches out of the active HFP set. Let the user
  // choose an output in Settings during a finite, silent communication session.
  static boolean selectRoute(Context c){
-  if(mp!=null || owns || selection!=null)return false;
+  if(WatchVoice.usingOutput() || mp!=null || owns || selection!=null)return false;
   am=c.getApplicationContext().getSystemService(AudioManager.class);
   if(am.getMode()!=AudioManager.MODE_NORMAL){show("Audio ocupado");return false;}
   for(AudioDeviceInfo out:am.getAvailableCommunicationDevices()){
@@ -93,6 +93,7 @@ class Sound {
   }catch(Exception e){show("No se pudo abrir la nota de prueba");}
  }
  static void start(Context c,Uri u){
+  if(WatchVoice.usingOutput()){show("Finaliza el mando de audio v8");return;}
   stop("Buscando el reloj");
   am=c.getApplicationContext().getSystemService(AudioManager.class);
   if(am.getMode()!=AudioManager.MODE_NORMAL){show("Audio ocupado");return;}

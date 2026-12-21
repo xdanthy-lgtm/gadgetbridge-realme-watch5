@@ -144,6 +144,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         if (healthSync.reset()) {
             GB.updateTransferNotification(null, "", false, 100, getContext());
         }
+        WatchVoice.detach(this);
         trial.reset();
         if (watch5()) cannedReplies.reset();
         fileUpload.reset();
@@ -448,6 +449,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         setInitialized();
         if (watch5()) {
             trial.connected();
+            WatchVoice.attach(this);
             WatchExtras.trace("connected canned configured=" + VeryFitCannedReplies.fromPrefs(getDevicePrefs()).size()
                     + " limit=" + VeryFitConstants.REPLY_SLOTS + " framed="
                     + getCapabilities().supports(VeryFitFeature.FRAMED_PROTOCOL));
@@ -560,6 +562,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
             return;
         }
 
+        if (watch5() && WatchVoice.media(this, payload[0], payload[1] & 0xff)) return;
         android.util.Log.i("W5Check","media "+payload[0]);
         if (getDevice().getType() == nodomain.freeyourgadget.gadgetbridge.model.DeviceType.REALME_WATCH_5 && WatchExtras.control(getContext(), payload[0])) return;
         final GBDeviceEventMusicControl event = new GBDeviceEventMusicControl();
@@ -597,7 +600,11 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         GBDeviceEventFindPhone e=new GBDeviceEventFindPhone();e.event=GBDeviceEventFindPhone.Event.STOP;evaluateGBDeviceEvent(e);
     };
     private void handleFindPhone(final byte[] payload) {
-        if (watch5() && trial.handleFind(payload)) return;
+        if (watch5() && trial.handleFind(payload)) {
+            WatchVoice.cancelFind();
+            return;
+        }
+        if (watch5() && WatchVoice.find(this, payload)) return;
         android.util.Log.i("W5Check","find");
         final boolean stop = payload.length > 0 && payload[0] == VeryFitConstants.LINK_FIND_PHONE_STOP;
         final GBDeviceEventFindPhone event = new GBDeviceEventFindPhone();
@@ -1165,6 +1172,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
     /** Every change is announced twice, and the watch is told about it once. */
     @Override
     public void onSetPhoneVolume(final float volume) {
+        if (WatchVoice.controls(this)) return;
         if (watchVolume() == lastVolume) {
             return;
         }
@@ -1174,16 +1182,37 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
 
     /** The watch only listens once the screen has been opened, and stops when it is closed. */
     private void sendMusic() {
+        if (WatchVoice.controls(this)) return;
         if (!getCapabilities().supports(VeryFitFeature.FRAMED_PROTOCOL)) {
             return;
         }
 
         final MusicSpec spec = mediaManager.getBufferMusicSpec();
         final MusicStateSpec state = mediaManager.getBufferMusicStateSpec();
+        writeMusic(spec, state, watchVolume());
+    }
+
+    void voiceMusic(String label, int seconds, int position, boolean playing, int gain) {
+        MusicSpec spec = new MusicSpec();
+        spec.setTrack(label);
+        spec.setArtist("Audio v8");
+        spec.setDuration(seconds);
+        MusicStateSpec state = new MusicStateSpec();
+        state.setState((byte) (playing ? MusicStateSpec.STATE_PLAYING : MusicStateSpec.STATE_PAUSED));
+        state.setPosition(position);
+        writeMusic(spec, state, Math.round(gain * VeryFitConstants.MUSIC_VOLUME_STEPS / 100f));
+    }
+
+    void restoreMusic() {
+        lastMusic = null;
+        sendMusic();
+    }
+
+    private void writeMusic(MusicSpec spec, MusicStateSpec state, int volume) {
         final boolean playing = spec != null && state != null;
 
         // The track and its state arrive as two separate updates, which often say the same thing.
-        final byte[] info = VeryFitProtocol.musicInfo(spec, state, watchVolume());
+        final byte[] info = VeryFitProtocol.musicInfo(spec, state, volume);
         if (Arrays.equals(info, lastMusic)) {
             return;
         }
@@ -1392,6 +1421,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         final int epoch=session;
         waHandler.post(()->{
             if(epoch!=session || !getDevice().isInitialized())return;
+            if (wa) WatchVoice.forwarded(this, spec.getId(), spec.getKey(), spec.getConversationSender(), spec.getBody());
             boolean picture=media!=null && (wa||test!=0) && spec.getBody()!=null && !spec.getBody().isEmpty();
             if(wa && spec.getKey()!=null){
                 String key=String.valueOf(java.util.Objects.hash(spec.getKey(),spec.getWhen()));
@@ -1469,6 +1499,8 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
     /** The call itself is the watch's own business over classic Bluetooth; only the number is kept. */
     @Override
     public void onSetCallState(final CallSpec callSpec) {
+        if (watch5() && callSpec.getCommand() != CallSpec.CALL_END && callSpec.getCommand() != CallSpec.CALL_REJECT)
+            WatchVoice.interrupt(this);
         cannedReplies.onCallState(callSpec);
     }
 
@@ -1562,10 +1594,44 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         return VeryFitCapabilities.fromPreferences(getDevicePrefs());
     }
 
+    String callAddress() {
+        return getDevicePrefs().getString(VeryFitCapabilities.PREF_CALL_ADDRESS, null);
+    }
+
+    private int voiceId;
+    boolean voiceNotice(String label, boolean offerFind) {
+        int slot = appId(getContext().getPackageName());
+        if (Boolean.FALSE.equals(apps.get(slot))) return false;
+        if (!apps.containsKey(slot)) {
+            apps.put(slot, true);
+            sendFramed("voice app", VeryFitConstants.FRAMED_APP_REGISTRY,
+                    VeryFitProtocol.appRegistry(VeryFitConstants.REGISTRY_ADD, slot));
+        }
+        // Negative ids never enter the actionable notification or reply maps.
+        try {
+            final TransactionBuilder builder = performInitialized("voice notice");
+            write(builder, protocol.framed(VeryFitConstants.FRAMED_NOTIFICATION,
+                    VeryFitProtocol.notification(--voiceId, slot, "Audio v8", label,
+                            offerFind ? "Buscar teléfono · 60 s" : "Nota guardada")));
+            builder.queue();
+            return true;
+        } catch (IOException e) {
+            WatchExtras.trace("v8 aviso no enviado");
+            return false;
+        }
+    }
+
+    @Override
+    public void onConnectionStateChange(android.bluetooth.BluetoothGatt gatt, int status, int newState) {
+        if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) WatchVoice.detach(this);
+        super.onConnectionStateChange(gatt, status, newState);
+    }
+
     @Override
     public void dispose() {
         session++;
         operation++;
+        WatchVoice.detach(this);
         trial.reset();
         cannedReplies.reset();
         waHandler.removeCallbacksAndMessages(null);

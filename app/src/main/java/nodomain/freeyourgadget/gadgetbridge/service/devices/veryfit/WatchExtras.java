@@ -77,6 +77,53 @@ public final class WatchExtras extends Activity {
  void button(String name,Runnable run){Button b=new Button(this);b.setText(name);b.setAllCaps(false);b.setOnClickListener(v->run.run());box.addView(b);}
  void text(String msg){TextView t=new TextView(this);t.setText(msg);t.setTextSize(16);t.setPadding(0,28,0,20);box.addView(t);}
  void option(String key,String label){CheckBox t=new CheckBox(this);t.setText(label);t.setChecked(prefs(this).getBoolean(key,false));t.setOnCheckedChangeListener((v,on)->{prefs(this).edit().putBoolean(key,on).apply();if(key.equals("permanent")){voiceUntil=on?Long.MAX_VALUE:0;refresh();}});box.addView(t);}
+ private static String voiceText="Audio v8 desactivado", profileText="Perfiles sin consultar";
+ private TextView voiceView, profileView;
+
+ static void audioStatus(String message){
+  voiceText=message;
+  if(visible!=null && visible.voiceView!=null)visible.voiceView.setText(message);
+ }
+ static void profileStatus(String message){
+  profileText=message;
+  if(visible!=null && visible.profileView!=null)visible.profileView.setText(message);
+ }
+ private void voice(java.util.function.Consumer<WatchVoice> action){
+  WatchVoice target=WatchVoice.device();
+  if(target!=null)action.accept(target);
+ }
+ private void audioPanel(){
+  text("Versión 8 · Audio experimental · Sin reproducción automática");
+  profileView=new TextView(this);box.addView(profileView);
+  button("Consultar SDP y perfiles del reloj",()->voice(WatchVoice::profiles));
+  voiceView=new TextView(this);voiceView.setTextSize(17);box.addView(voiceView);
+  text("Carga tonos individuales. Buscar teléfono puede iniciar la última nota durante 60 s si ya está habilitado en el reloj. El mando v8 reserva los controles de música durante 3 minutos desde la última tecla. Anterior elige una nota más antigua. Pulsa Play para escucharla.");
+  CheckBox find=new CheckBox(this);
+  find.setText("Ofrecer Buscar teléfono una vez por nota");
+  find.setChecked(prefs(this).getBoolean("voiceFind",false));
+  find.setOnCheckedChangeListener((b,on)->{
+   prefs(this).edit().putBoolean("voiceFind",on).apply();
+   if(!on)WatchVoice.cancelFind();
+  });
+  box.addView(find);
+  for(int n:new int[]{5,15,30,60})button("Cargar tono Opus · "+n+" s",()->voice(v->v.demo(n)));
+  button("Activar mando de audio v8",()->voice(WatchVoice::arm));
+  button("Play o reanudar en el reloj",()->voice(v->v.command(1,0)));
+  button("Pausar audio v8",()->voice(v->v.command(2,0)));
+  button("Detener audio v8 y vaciar memoria",()->voice(WatchVoice::reset));
+  text("Límite de la caché en memoria");
+  RadioGroup sizes=new RadioGroup(this);
+  for(int n:new int[]{3,5,10}){
+   RadioButton x=new RadioButton(this);x.setId(android.view.View.generateViewId());x.setText(n+" notas");sizes.addView(x);
+   x.setChecked(prefs(this).getInt("voiceLimit",5)==n);
+   x.setOnClickListener(view->{prefs(this).edit().putInt("voiceLimit",n).apply();voice(v->v.limit(n));});
+  }
+  box.addView(sizes);
+  button("Recepción experimental de WhatsApp",()->new android.app.AlertDialog.Builder(this)
+    .setTitle("Solo después de validar la salida")
+    .setMessage("Durante las pruebas usa solo tonos y pulsa Cancelar. Esta opción guarda adjuntos de audio y remitentes en memoria hasta la desconexión. Android podría emitir un fragmento en el teléfono al perder la ruta. Activarla borra los tonos cargados.")
+    .setNegativeButton("Cancelar",null).setPositiveButton("Activar esta sesión",(d,i)->voice(WatchVoice::enable)).show());
+ }
  public void onCreate(Bundle b){
   super.onCreate(b);getWindow().addFlags(8192);
   ScrollView sc=new ScrollView(this);box=new LinearLayout(this);box.setOrientation(1);box.setPadding(48,110,48,110);sc.addView(box);setContentView(sc);
@@ -85,6 +132,7 @@ public final class WatchExtras extends Activity {
   state=new TextView(this);state.setTextSize(18);box.addView(state);
   button("Diagnóstico técnico durante 20 minutos",()->{deadline=SystemClock.elapsedRealtime()+1200000;trace("start");Sound.show("Diagnóstico activo");});
   button("Finalizar diagnóstico",()->{deadline=0;Sound.show("Diagnóstico detenido");});
+  audioPanel();
   text("Versión 7.1 · Fotos, stickers y respuestas");
   text(prefs(this).getString("lastFaceInventory","Para consultar el espacio de esferas, abre el gestor de aplicaciones del reloj."));
   option("plainHearts","Si falta el corazón rojo, describir 💖 y 💟 en español");
@@ -151,7 +199,7 @@ public final class WatchExtras extends Activity {
   text("Los avisos solo incluyen el contenido entregado por Android. Una respuesta rápida en una conversación real puede enviar un mensaje.");
  }
 
- public void onResume(){super.onResume();if(Build.VERSION.SDK_INT>=33){visible=this;trialView.setText(trialInfo);if(prefs(this).getBoolean("permanent",false))voiceUntil=Long.MAX_VALUE;Folder.scan(this);refresh();}}
+ public void onResume(){super.onResume();if(Build.VERSION.SDK_INT>=33){visible=this;voiceView.setText(voiceText);profileView.setText(profileText);trialView.setText(trialInfo);if(prefs(this).getBoolean("permanent",false))voiceUntil=Long.MAX_VALUE;Folder.scan(this);refresh();}}
  public void onPause(){visible=null;super.onPause();}
  public void onActivityResult(int req,int result,Intent data){
   super.onActivityResult(req,result,data);

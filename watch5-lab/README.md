@@ -1,4 +1,6 @@
-# Watch 5 · v7.1 experimental
+# Watch 5 · v8 experimental
+
+[Audio v8 · Compilación, diagnóstico y pruebas sintéticas para Isabel](PRUEBA-v8.md)
 
 Base de Gadgetbridge 2026.12.0 con el identificador de aplicación de WatchLab. Se mantienen la licencia del proyecto y los avisos originales. Las herramientas IWF conservan su licencia MIT en iwf/LICENSE.
 
