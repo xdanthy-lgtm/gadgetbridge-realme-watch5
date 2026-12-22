@@ -78,8 +78,8 @@ android {
         manifestPlaceholders["oauthRedirectScheme"] = "nodomain.freeyourgadget.gadgetbridge"
         applicationId = "nodomain.freeyourgadget.gadgetbridge.watchlab"
         // Note: always bump BOTH versionCode and versionName!
-        versionName = "2026.12.0-watch5-v8.2"
-        versionCode = 262
+        versionName = "2026.12.0-watch5-v8.3"
+        versionCode = 263
         buildConfigField("boolean", "INTERNET_ACCESS", "false")
     }
 

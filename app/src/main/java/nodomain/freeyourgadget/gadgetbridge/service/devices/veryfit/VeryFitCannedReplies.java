@@ -105,8 +105,10 @@ class VeryFitCannedReplies {
             return;
         }
         final byte[] pick = Arrays.copyOf(payload, VeryFitConstants.LINK_REPLY_LEN);
+        if (support.watch5()) WatchExtras.trace("expand BLE pick length=" + payload.length + " slot=" + (pick[6] & 255));
         final long now = android.os.SystemClock.elapsedRealtime();
         if (Arrays.equals(pick, lastPick) && now - lastPickTime < ECHO_WINDOW_MS) {
+            if (support.watch5()) WatchExtras.trace("expand echo ignored");
             return;
         }
         lastPick = pick;

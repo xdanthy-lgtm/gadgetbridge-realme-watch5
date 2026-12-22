@@ -59,6 +59,10 @@ final class WatchPhotoHistory {
         return images.valid(wire, entry, SystemClock.elapsedRealtime());
     }
 
+    boolean replaceNotice(int wire, ExpandSlots.Entry<Photo> entry, int next) {
+        return images.replaceNotice(wire, entry, next, SystemClock.elapsedRealtime());
+    }
+
     boolean contains(WatchMedia.Key key) {
         return key != null && images.contains(photo -> key.equals(photo.key()), SystemClock.elapsedRealtime());
     }

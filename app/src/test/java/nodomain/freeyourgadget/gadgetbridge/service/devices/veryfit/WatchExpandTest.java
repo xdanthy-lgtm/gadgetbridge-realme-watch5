@@ -47,6 +47,30 @@ public class WatchExpandTest {
         assertNull(slots.lookup(-12, 3, 3, 86400010));
     }
 
+    @Test public void replacementCannotExtendLifetimeOrBypassRevocationOrEviction() {
+        ExpandSlots<String> slots = new ExpandSlots<>();
+        slots.remember(-1, 1, "one", true, 0, 100);
+        var one = slots.lookup(-1,1,1,1);
+        assertTrue(slots.replaceNotice(-1,one,-2,2));
+        assertSame(one, slots.lookup(-2,1,1,3));
+        assertTrue(slots.replaceNotice(-2,one,-3,4));
+        assertNull(slots.lookup(-2,1,1,5));
+        assertSame(one,slots.lookup(-1,1,1,6));
+        assertEquals(1,slots.size(7));
+        assertFalse(slots.replaceNotice(-3,one,-4,100));
+        assertNull(slots.lookup(-3,1,1,100));
+        for(int i=1;i<=31;i++){
+            slots.remember(-i,i,"image",true,101,500);
+            assertTrue(slots.replaceNotice(-i,slots.lookup(-i,1,1,102),-100-i,102));
+        }
+        assertNull(slots.lookup(-101,1,1,103));
+        assertNotNull(slots.lookup(-102,1,1,103));
+        slots.forget(2);
+        assertNull(slots.lookup(-102,1,1,104));
+        slots.clear();
+        assertNull(slots.lookup(-103,1,1,105));
+    }
+
     @Test public void thirtyFirstEvictsOldestEvenIfJustViewed() {
         ExpandSlots<String> slots = new ExpandSlots<>();
         for (int i=1; i<=30; i++) slots.remember(-i, i, "fixture"+i, true, i, ExpandSlots.TTL);

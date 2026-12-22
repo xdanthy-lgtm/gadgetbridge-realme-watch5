@@ -17,6 +17,9 @@ final class ExpandSlots<T> {
     record Entry<T>(int notification, T image, boolean demo, long until) {}
     private final Map<Integer, Entry<T>> entries = new LinkedHashMap<>();
 
+    // A replacement notice shares its original entry, including expiry and FIFO position.
+    private final Map<Integer, Entry<T>> replacements = new LinkedHashMap<>();
+
     static Plan plan(List<String> configured, int pinned) {
         if (pinned < 0 || pinned > REPLY_SLOTS || configured.size() > REPLY_SLOTS) return null;
         List<String> list = new ArrayList<>(configured);
@@ -42,18 +45,30 @@ final class ExpandSlots<T> {
         if (wire >= 0 || id <= 0 || image == null || lifetime < 1 || lifetime > TTL || entries.containsKey(wire))
             throw new IllegalArgumentException();
         prune(now);
-        if (entries.size() >= LIMIT) entries.remove(entries.keySet().iterator().next());
+        if (replacements.containsKey(wire)) throw new IllegalArgumentException();
+        if (entries.size() >= LIMIT) {
+            Entry<T> oldest = entries.remove(entries.keySet().iterator().next());
+            replacements.values().removeIf(entry -> entry == oldest);
+        }
         entries.put(wire, new Entry<>(id, image, demo, now + lifetime));
     }
 
     synchronized Entry<T> lookup(int wire, int slot, int pinned, long now) {
         if (wire >= 0 || pinned < 1 || pinned > REPLY_SLOTS || slot != pinned) return null;
         prune(now);
-        return entries.get(wire);
+        return entries.getOrDefault(wire, replacements.get(wire));
+    }
+
+    synchronized boolean replaceNotice(int wire, Entry<T> entry, int next, long now) {
+        if (!valid(wire, entry, now) || next >= 0 || entries.containsKey(next) || replacements.containsKey(next))
+            return false;
+        replacements.values().removeIf(old -> old == entry);
+        replacements.put(next, entry);
+        return true;
     }
 
     synchronized boolean valid(int wire, Entry<T> expected, long now) {
-        return expected != null && entries.get(wire) == expected && now < expected.until();
+        return expected != null && entries.getOrDefault(wire, replacements.get(wire)) == expected && now < expected.until();
     }
 
     synchronized boolean contains(java.util.function.Predicate<T> predicate, long now) {
@@ -68,12 +83,19 @@ final class ExpandSlots<T> {
     }
 
     synchronized long prune(long now) {
+        replacements.values().removeIf(e -> now >= e.until());
         entries.values().removeIf(e -> now >= e.until());
         long next = Long.MAX_VALUE;
         for (Entry<T> e : entries.values()) next = Math.min(next, e.until());
         return next;
     }
 
-    synchronized void forget(int id) { entries.values().removeIf(e -> e.notification() == id); }
-    synchronized void clear() { entries.clear(); }
+    synchronized void forget(int id) {
+        entries.values().removeIf(e -> e.notification() == id);
+        replacements.values().removeIf(e -> e.notification() == id);
+    }
+    synchronized void clear() {
+        entries.clear();
+        replacements.clear();
+    }
 }

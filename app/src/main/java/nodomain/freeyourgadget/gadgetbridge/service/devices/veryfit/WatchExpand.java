@@ -26,6 +26,7 @@ final class WatchExpand {
     private static final String SLOT = "watch5_expand_slot";
     // Longer retention and multiple attachments require a fresh explicit opt-in.
     private static final String ENABLED = "watch5_expand_photos_82";
+    static final String REPOST = "watch5_expand_repost_83";
     static final String HOURS = "watch5_photo_hours";
     private static final String SINCE = "watch5_expand_since_82";
     private static final String COUNTER = "watch5_expand_counter";
@@ -121,7 +122,7 @@ final class WatchExpand {
         if (!sync(configured(), true)) return;
         int ticket = generation;
         WatchExtras.trialStatus(group ? "Espera tres avisos de prueba numerados. Abre uno y pulsa Ampliar."
-                : "Espera el aviso Paisaje 8.2 y comprueba si aparece Ampliar en Respuesta rápida.");
+                : "Espera el aviso Paisaje 8.3 y comprueba si aparece Ampliar en Respuesta rápida.");
         main.postDelayed(() -> {
             if (ticket == generation && connected() && consistent()) {
                 if (group) host.expandGroupDemo();
@@ -198,16 +199,26 @@ final class WatchExpand {
         if (!demo && key != null && skip(key)) return 0;
         if (!demo && (!"com.whatsapp".equals(spec.getSourceAppId()) || spec.getKey() == null ||
                 spec.getBody() == null || spec.getBody().isEmpty())) return 0;
+        int wire = nextWire();
+        if (wire == 0) return 0;
+        history.remember(wire, spec.getId(), new Photo(bitmap, key), demo, hours() * 3600000L);
+        WatchExtras.trace("expand register count=" + history.size());
+        return wire;
+    }
+
+    private int nextWire() {
         int index = prefs().getInt(COUNTER, 0);
         if (index < 0 || index >= 0x0fffffff || !prefs().edit().putInt(COUNTER, index + 1).commit()) return 0;
-        int wire = 0x90000000 | index;
-        history.remember(wire, spec.getId(), new Photo(bitmap, key), demo, hours() * 3600000L);
-        return wire;
+        return 0x90000000 | index;
     }
 
     void forget(int id) {
         WatchPhotoHistory history = images;
-        if (history != null) history.forget(id);
+        if (history != null) {
+            int before = history.size();
+            history.forget(id);
+            WatchExtras.trace("expand removed before=" + before + " after=" + history.size());
+        }
     }
 
     /** A pinned slot remains local even after a restart, expiry, list change or failed upload. */
@@ -220,7 +231,8 @@ final class WatchExpand {
         boolean accept = entry != null && allowed(entry.demo()) && !preparing && !trial.busy()
                 && !trial.prefs().contains(trial.key);
         host.sendReplyOutcome(accept, pick);
-        WatchExtras.trace("expand pick slot=" + slot + " bound=" + accept);
+        WatchExtras.trace("expand pick slot=" + slot + " bound=" + accept
+                + " fixture=" + fixture(entry) + " count=" + (history == null ? 0 : history.size()));
         if (accept) {
             int ticket = generation;
             main.post(() -> {
@@ -229,6 +241,31 @@ final class WatchExpand {
             });
         }
         return true;
+    }
+
+    private static int fixture(ExpandSlots.Entry<Photo> entry) {
+        if (entry == null || !entry.demo() || entry.image().key() == null) return 0;
+        return switch (entry.image().key().uri().getPath()) {
+            case "/1" -> 1;
+            case "/2" -> 2;
+            case "/3" -> 3;
+            default -> 0;
+        };
+    }
+
+    private void repost(WatchPhotoHistory history, int wire, ExpandSlots.Entry<Photo> entry, int ticket) {
+        if (ticket != generation || history != images || !trial.prefs().getBoolean(REPOST, false)
+                || !allowed(entry.demo()) || trial.busy() || trial.prefs().contains(trial.key)
+                || !history.valid(wire, entry)) return;
+        int icon = host.repostIcon(entry.image().bitmap());
+        if (!WatchSlots.reserved(icon)) {
+            WatchExtras.trace("expand repost skipped unavailable icon or busy");
+            return;
+        }
+        int next = nextWire();
+        if (!history.replaceNotice(wire, entry, next)) return;
+        host.repostPhoto(icon, next, fixture(entry));
+        WatchExtras.trace("expand repost queued=true fixture=" + fixture(entry) + " count=" + history.size());
     }
 
     private void prepare(WatchPhotoHistory history, int wire, ExpandSlots.Entry<Photo> entry, int ticket) {
@@ -257,13 +294,15 @@ final class WatchExpand {
                     }
                     trial.expand(face, () -> ticket == generation && history == images
                             && history.valid(wire, entry) && allowed(entry.demo()), () -> {
+                        // Only after verified restoration, removal and space recovery. Never replay automatically.
+                        if (trial.prefs().getBoolean(REPOST, false)) main.postDelayed(() -> repost(history, wire, entry, ticket), 1200);
                         if (entry.demo() && ticket == generation) {
                             WatchMedia.Key key = entry.image().key();
                             if (key == null || "/1".equals(key.uri().getPath())) {
                                 verified = true;
                                 WatchExtras.trialStatus("Original y espacio recuperados. Si viste el paisaje, puedes confirmar y activar las fotos.");
                             } else {
-                                WatchExtras.trialStatus("Original y espacio recuperados. Puedes volver a ampliar el mismo aviso.");
+                                WatchExtras.trialStatus("Original y espacio recuperados. Comprueba los avisos disponibles en el reloj.");
                             }
                         }
                     });

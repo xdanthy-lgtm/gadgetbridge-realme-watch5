@@ -43,7 +43,7 @@ final class WatchPhotoQueue {
             child.setKey(parent.getKey());
             boolean single = photos.size() == 1 && batch.lastIsPhoto() && !batch.summary();
             // The parent title may identify only the latest sender in a conversation.
-            child.setTitle(single ? parent.getTitle() : fixture == 9 ? "Prueba 8.2" : "WhatsApp");
+            child.setTitle(single ? parent.getTitle() : fixture == 9 ? "Prueba 8.3" : "WhatsApp");
             child.setBody(single ? parent.getBody() : "Fotografía " + (i + 1) + "/" + photos.size());
             if (!add(new Job(child, media, fixture, fallback, true))) break;
             added++;

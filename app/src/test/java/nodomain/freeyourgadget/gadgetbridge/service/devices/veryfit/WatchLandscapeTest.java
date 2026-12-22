@@ -226,6 +226,15 @@ public class WatchLandscapeTest {
     }
 
     @Test public void exactSyntheticPickRunsEncoderAndNeverDispatchesAnAndroidReply() {
+        repeatPhoto(false);
+    }
+
+    @Test public void replacementNoticeReopensSameImageOnlyAfterVerifiedCleanup() {
+        WatchExtras.prefs(context).edit().putBoolean(WatchExpand.REPOST, true).commit();
+        repeatPhoto(true);
+    }
+
+    private void repeatPhoto(boolean repost) {
         DevicePrefs prefs = mock(DevicePrefs.class);
         when(support.getDevicePrefs()).thenReturn(prefs);
         when(prefs.getPreferences()).thenReturn(context.getSharedPreferences("test81", 0));
@@ -238,7 +247,9 @@ public class WatchLandscapeTest {
         android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(156, 180,
                 android.graphics.Bitmap.Config.ARGB_8888);
         NotificationSpec fixture = new NotificationSpec(91);
-        int wire = local.register(fixture, bitmap, true);
+        int icon = WatchSlots.id(17);
+        when(support.repostIcon(same(bitmap))).thenReturn(icon);
+        int wire = local.register(fixture, bitmap, true, WatchMedia.demoGroup(context).photos().get(1).key);
         assertTrue(wire < 0);
         replies.onPick(pick(wire, 2));
         main.idle();
@@ -267,7 +278,18 @@ public class WatchLandscapeTest {
         trial.result(new byte[]{0, 2});
         list(ORIGINAL, 0);
         assertFalse(trial.busy());
-        replies.onPick(pick(wire, 1));
+        verify(support, never()).repostPhoto(anyInt(),anyInt(),anyInt());
+        main.idleFor(2, TimeUnit.SECONDS);
+        int selected = wire;
+        if (repost) {
+            ArgumentCaptor<Integer> next = ArgumentCaptor.forClass(Integer.class);
+            verify(support).repostPhoto(eq(icon), next.capture(), eq(2));
+            selected = next.getValue();
+            assertTrue(selected < 0 && selected != wire);
+            assertTrue(local.summary().startsWith("1 de 30"));
+        } else verify(support, never()).repostPhoto(anyInt(),anyInt(),anyInt());
+        verify(support).trialSend(any(), anyInt());
+        replies.onPick(pick(selected, 1));
         main.idle();
         list(ORIGINAL, 0);
         trial.result(new byte[]{0, 1});

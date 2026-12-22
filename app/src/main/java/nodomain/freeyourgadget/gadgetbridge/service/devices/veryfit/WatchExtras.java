@@ -98,7 +98,7 @@ public final class WatchExtras extends Activity {
   action.accept(support.expand);
  }
  private void photoPanel(){
-  text("Versión 8.2 · Respuesta rápida → Ampliar");
+  text("Versión 8.3 · Respuesta rápida → Ampliar");
   text("Prueba primero con el paisaje. Si el reloj muestra Ampliar, púlsalo en ese aviso. La carátula anterior se restaurará tras 15 segundos. Mantén Bluetooth conectado.");
   trialView=new TextView(this);trialView.setTextSize(16);trialView.setText(trialInfo);box.addView(trialView);
   button("Configurar Ampliar y probar con paisaje",()->new android.app.AlertDialog.Builder(this)
@@ -109,6 +109,8 @@ public final class WatchExtras extends Activity {
     .setTitle("Tres imágenes sintéticas")
     .setMessage("Se sincronizará la lista con Ampliar y se enviarán tres avisos numerados al reloj. Abre uno y elige Ampliar. Espera a que vuelva la carátula original antes de volver a usarlo.")
     .setNegativeButton("Cancelar",null).setPositiveButton("Preparar grupo",(d,i)->expansion(x->x.demo(true))).show());
+  option(WatchExpand.REPOST,"Volver a avisar después de ampliar");
+  text("Después de restaurar la carátula, el reloj podrá vibrar y mostrar otra vez la miniatura, incluso de fotos reales si las activaste. Elige Ampliar en el nuevo aviso para verla de nuevo.");
   text("Historial de ampliación · Hasta 30 imágenes en memoria. Puedes abrirlas varias veces sin renovar el plazo. Al cerrar el proceso se pierden. El reloj puede conservar menos avisos.");
   text("Duración para fotos nuevas");
   RadioGroup durations=new RadioGroup(this);

@@ -1,4 +1,8 @@
-# Watch 5 · v8.2 experimental
+# Watch 5 · v8.3 experimental
+
+[Volver a ver · Diagnóstico y prueba v8.3 para Isabel](PRUEBA-v8.3.md)
+
+[Resultados físicos e inventario de siete carátulas en v8.2](RESULTADOS-v8.2.md)
 
 [Historial de fotos y selección repetida · Prueba v8.2 para Isabel](PRUEBA-v8.2.md)
 

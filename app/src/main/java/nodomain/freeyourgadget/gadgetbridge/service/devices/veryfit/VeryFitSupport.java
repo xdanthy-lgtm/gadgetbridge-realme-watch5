@@ -1440,7 +1440,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
             demo.setSourceAppId(getContext().getPackageName());
             demo.setChannelId("watch5_expand_demo");
             demo.setSourceName("Watch 5");
-            demo.setTitle("Paisaje 8.2");
+            demo.setTitle("Paisaje 8.3");
             demo.setBody("Prueba local · 15 s");
             photoQueue.add(new WatchPhotoQueue.Job(demo, WatchMedia.demo(bitmap), 9, appId(getContext().getPackageName()), true));
             drainPhotos();
@@ -1465,6 +1465,22 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         parent.setChannelId("watch5_expand_demo");
         photoQueue.group(parent, group, 9, appId(getContext().getPackageName()), expand::contains);
         drainPhotos();
+    }
+
+    // Reuse only the registry entry acknowledged for these exact pixels in this connection.
+    int repostIcon(android.graphics.Bitmap bitmap) {
+        Integer icon = confirmedIcons.get(bitmap);
+        return icon != null && readyPhotoRegistry.contains(icon) && trialReady() ? icon : 0;
+    }
+
+    void repostPhoto(int icon, int wire, int fixture) {
+        if (wire >= 0 || !WatchSlots.reserved(icon)) return;
+        NotificationSpec notice = new NotificationSpec();
+        notice.setSourceAppId(getContext().getPackageName());
+        notice.setSourceName("Watch 5");
+        notice.setTitle("Volver a ver");
+        notice.setBody(fixture > 0 ? "Fotografía " + fixture + "/3" : "Fotografía");
+        deliver(notice, icon, wire);
     }
 
     void cancelPhotoQueue() {
