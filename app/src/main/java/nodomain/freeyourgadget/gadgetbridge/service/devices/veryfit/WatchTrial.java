@@ -44,7 +44,7 @@ final class WatchTrial {
     private boolean removed;
     String original;
     int card=-1,freeBefore,bytes;
-    String copyName(){return COPY;}
+    String copyName(){return copy;}
     boolean viewing(){return state==State.SHOWING;}
     static void show(int index){
         WatchTrial trial=current.get();
@@ -52,7 +52,8 @@ final class WatchTrial {
             if(!trial.busy()){trial.card=index;trial.begin(false, Mode.AUTO);}
         });
     }
-    static final String COPY="static_10.iwf";
+    String copy;
+    Set<String> baseline = Collections.emptySet();
     static final String KEY="landscapeTrial7";
     private static volatile java.lang.ref.WeakReference<WatchTrial> current=new java.lang.ref.WeakReference<>(null);
     final VeryFitSupport support;
@@ -198,7 +199,13 @@ final class WatchTrial {
             original=prefs().getString(key+"Original","");
             freeBefore=prefs().getInt(key+"Free",-1);
             bytes=prefs().getInt(key+"Bytes",-1);
-            if(!original.matches("cw[1-9][.]iwf")||bytes<1||freeBefore<bytes){stop("bad journal");return;}
+            // Legacy receipts were issued only for cw1..cw9.
+            boolean legacy = !prefs().contains(key+"Base") && !prefs().contains(key+"Copy");
+            baseline = new HashSet<>(prefs().getStringSet(key+"Base", Collections.emptySet()));
+            if (legacy) for (int i=1; i<=9; i++) baseline.add("cw"+i+".iwf");
+            copy = prefs().getString(key+"Copy", legacy ? "static_10.iwf" : "");
+            if(!WatchTrialGuard.validBase(baseline,original) || !WatchTrialGuard.next(baseline).equals(copy)
+                    || bytes<1 || freeBefore<bytes){stop("bad journal");return;}
         }
         else if(recover){finish("nothing pending","No hay una prueba pendiente para este reloj.");return;}
         landscape.cancel();
@@ -248,18 +255,24 @@ final class WatchTrial {
     void handle(byte[] p){
         if(!busy() || state==State.WAITING || state==State.SENDING || state==State.SHOWING)return;
         int n=p[62]&255;
-        if(n<9||n>10||p.length<63+40*n){stop("inventory changed");return;}
+        int slots=(p[1]&255)|((p[2]&255)<<8);
+        if(n<1 || n>slots || (state==State.READ && n>=slots) || p.length<63+40*n){stop("inventory changed");return;}
         Set<String> names=new HashSet<>();
         for(int i=0;i<n;i++)names.add(name(p,73+40*i));
         String active=name(p,5);
-        if(!WatchTrialGuard.expected(names,n,active)){stop("unknown inventory");return;}
-        boolean added=names.contains(COPY);
+        if(state==State.READ){
+            if(!WatchTrialGuard.validBase(names,active)){stop("unknown baseline");return;}
+            baseline = new HashSet<>(names);
+            copy = WatchTrialGuard.next(baseline);
+        }
+        if(!WatchTrialGuard.expected(names,n,active,baseline,copy)){stop("unknown inventory");return;}
+        boolean added=names.contains(copy);
         int free=java.nio.ByteBuffer.wrap(p).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(46);
         if(state==State.READ && !added){original=active;freeBefore=free;}
         if(original==null || !names.contains(original)){stop("original absent");return;}
         if(added && freeBefore-free!=bytes){stop("unexpected storage delta");return;}
         if(!added && free!=freeBefore){stop("space not recovered");return;}
-        log("list state="+state+" count="+n+" original="+original.equals(active)+" test="+COPY.equals(active)+" free="+free);
+        log("list state="+state+" count="+n+" original="+original.equals(active)+" test="+copy.equals(active)+" free="+free);
         switch(state){
             case READ:
                 if(added || !original.equals(active)){stop("not initial");return;}
@@ -283,7 +296,7 @@ final class WatchTrial {
                     }
                     bytes = face.size;
                     if(freeBefore<bytes || !support.trialRoom(bytes)){stop("invalid card or no space");return;}
-                    if(!prefs().edit().remove(key+"Record").putString(key,"started").putInt(key+"Bytes",bytes).putInt(key+"Free",freeBefore).putString(key+"Original",original).commit()){stop("journal failed");return;}
+                    if(!prefs().edit().remove(key+"Record").putStringSet(key+"Base",new HashSet<>(baseline)).putString(key+"Copy",copy).putString(key,"started").putInt(key+"Bytes",bytes).putInt(key+"Free",freeBefore).putString(key+"Original",original).commit()){stop("journal failed");return;}
                     state=State.SENDING;
                     polls=0;
                     prepared=null;
@@ -294,7 +307,7 @@ final class WatchTrial {
                 break;
             case DISPLAY:
                 if(!added)return;
-                if(!COPY.equals(active)){state=State.RECOVER;return;}
+                if(!copy.equals(active)){state=State.RECOVER;return;}
                 String record=record(p,n);
                 if(record.isEmpty()||!prefs().edit().putString(key+"Record",record).commit()){state=State.RECOVER;return;}
                 state=State.SHOWING;
@@ -319,7 +332,7 @@ final class WatchTrial {
                     removeVerified(p,n,names,active);
                     return;
                 }
-                if(!original.equals(active)&&!COPY.equals(active)){stop("external choice");return;}
+                if(!original.equals(active)&&!copy.equals(active)){stop("external choice");return;}
                 state=State.RESTORE;
                 WatchExtras.trialStatus("Restaurando la carátula anterior…");
                 support.trialSelect();
@@ -341,7 +354,7 @@ final class WatchTrial {
     }
     private void removeVerified(byte[] p,int n,Set<String> names,String active){
         String found=record(p,n);
-        if(!WatchTrialGuard.canRemove(names,n,active,prefs().getString(key,""),original)
+        if(!WatchTrialGuard.canRemove(names,n,active,prefs().getString(key,""),original,baseline,copy)
                 || found.isEmpty() || !found.equals(prefs().getString(key+"Record",""))){
             finish("no verified copy","Original activa. No se puede identificar la copia con seguridad. No se ha borrado.");
             return;
@@ -353,15 +366,15 @@ final class WatchTrial {
     }
     private void complete(int free){
         if(!prefs().edit().remove(key).remove(key+"Record").remove(key+"Original")
-                .remove(key+"Free").remove(key+"Bytes").commit()){stop("journal not cleared");return;}
+                .remove(key+"Base").remove(key+"Copy").remove(key+"Free").remove(key+"Bytes").commit()){stop("journal not cleared");return;}
         Runnable confirmed = displayed && removed ? restored : null;
         String check=displayed ? "Pendiente de confirmación visual." : "Visualización sin confirmar.";
         finish("verified original restored and copy absent free="+free+" displayed="+displayed+" deleteRequested="+removed,
                 "Original activa. Copia ausente. Espacio libre verificado: "+free+" bytes. "+check);
         if(confirmed!=null)confirmed.run();
     }
-    private static String record(byte[] p,int n){
-        for(int i=0;i<n;i++)if(COPY.equals(name(p,73+i*40)))
+    private String record(byte[] p,int n){
+        for(int i=0;i<n;i++)if(copy.equals(name(p,73+i*40)))
             return android.util.Base64.encodeToString(p,63+40*i,40,android.util.Base64.NO_WRAP);
         return "";
     }

@@ -22,3 +22,23 @@ WatchTrial.handle rechaza n menor que 9. WatchTrialGuard.expected exige las nuev
 Guardar por dispositivo el conjunto inicial exacto, la activa, el espacio y el nombre de una única copia nueva no ocupada, calculado con la misma lógica que el cargador. Validar que el inventario posterior contiene exactamente el conjunto previo más la copia. Conservar las comprobaciones de acuse, registro de propiedad, espacio y activa original antes de retirar nada. Ante cambios ajenos, detenerse sin borrar. Verificar al final conjunto, activa y espacio iniciales. No basta con rebajar el mínimo de nueve a siete. Añadir casos de siete originales con huecos, nueve originales, nombre ocupado, cambio externo y reconexión con operación pendiente.
 
 Queda pendiente la prueba física 2 → 1 → 3 → 2, contador, duración, restauración, espacio tras retirada, selección repetida tras reconectar, caducidad y vaciado. No se usaron datos privados para la prueba.
+
+## Corrección local y ensayo físico posterior
+
+El bloqueo anterior quedó resuelto. WatchTrial guarda el conjunto inicial exacto de nombres, la carátula activa, los bytes libres y el nombre de la copia por dispositivo. WatchTrialGuard valida la lista inicial y la igualdad de conjuntos, admitiendo únicamente la adición de la copia calculada. La comprobación del nombre del cargador, acuse, registro, espacio y original activa sigue siendo obligatoria. Para operaciones antiguas sin ambos campos nuevos se conserva el inventario anterior de nueve originales. Se rechazan inventarios desconocidos o cambios ajenos.
+
+Gradle completó el ensamblado en 10 min 18 s. Pasaron 39 pruebas de las cuatro suites, sin errores ni omisiones. Las tres nuevas cubren siete carátulas no consecutivas con reconexión simulada y limpieza, cambio de inventario antes de transmitir y protección de nombres ocupados o ajenos. Se verificó firma y se actualizó sobre la v8.2 con el mismo código 262. BLE reconectado.
+
+El grupo sintético produjo tres confirmaciones de miniatura y tres acuses de aviso. El panel indicó 3 de 30 en RAM, plazo de 24 h. El usuario confirmó haber visto las tres imágenes una vez. Las tres selecciones fueron aceptadas en la posición 1 con bound=true. El registro no etiqueta el ordinal de la foto, por lo que no se certifica el orden solicitado.
+
+| Selección cronológica | Bytes de la copia | Segundos hasta RECOVER | Bytes libres al terminar |
+| --- | ---: | ---: | ---: |
+| Primera | 22 770 | 15,068 | 10 189 190 |
+| Segunda | 35 147 | 15,069 | 10 189 190 |
+| Tercera | 14 171 | 15,071 | 10 189 190 |
+
+Las tres veces el inventario pasó de siete a ocho y volvió a siete con la original activa, copia ausente y espacio idéntico al inicial. El panel habilitó la confirmación tras el paisaje. La activación privada queda a decisión del usuario.
+
+### Pendiente para Liz
+
+El usuario solo pudo ver cada imagen una vez. Hasta el cierre del registro se recibieron tres selecciones, sin cuarta selección confirmada. Distinguir entre memoria del proceso y accesibilidad del aviso en el firmware. Instrumentar sin contenido la entrada BLE antes de la deduplicación, la retirada del aviso y el tamaño del historial. Si el reloj consume el aviso, estudiar una acción local para volver a publicar una miniatura ya vinculada sin enviar mensajes. Siguen pendientes las pruebas físicas de reconexión con historial, vencimiento y vaciado. No se vació la memoria ni se cambió el plazo.

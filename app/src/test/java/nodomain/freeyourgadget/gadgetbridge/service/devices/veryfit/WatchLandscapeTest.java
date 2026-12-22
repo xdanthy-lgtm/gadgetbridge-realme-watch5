@@ -489,4 +489,64 @@ public class WatchLandscapeTest {
         assertEquals("OK", event.getValue().reply);
         assertEquals(99L, event.getValue().handle);
     }
+
+    private void seven(String active, int extra) {
+        String[] labels = {"cw1","cw2","cw4","cw5","cw6","cw7","cw9","static_8"};
+        byte[] p = inventory(active, extra);
+        int n = extra == 0 ? 7 : 8;
+        p[62] = (byte)n;
+        for(int i=0;i<n;i++){
+            int off=73+i*40;
+            java.util.Arrays.fill(p,off,off+30,(byte)0);
+            byte[] name=(labels[i]+".iwf").getBytes(StandardCharsets.US_ASCII);
+            System.arraycopy(name,0,p,off,name.length);
+        }
+        trial.list(java.util.Arrays.copyOf(p,63+40*n));
+        main.idle();
+    }
+
+    @Test public void sevenFacesSurviveReconnectAndCleanup() throws Exception {
+        WatchTrial.start(false);
+        main.idle();
+        seven("cw2.iwf",0);
+        trial.result(new byte[]{0,1});
+        seven("cw2.iwf",0);
+        assertEquals("static_8.iwf",trial.copyName());
+        int size=trial.bytes;
+        assertTrue(size>0);
+        trial.sent(true);
+        seven("static_8.iwf",size);
+        assertTrue(trial.viewing());
+        restart();
+        seven("static_8.iwf",size);
+        trial.result(new byte[]{0,1});
+        seven("cw2.iwf",size);
+        verify(support).trialDelete();
+        trial.result(new byte[]{0,2});
+        seven("cw2.iwf",0);
+        assertFalse(WatchExtras.prefs(context).contains(trial.key));
+    }
+
+    @Test public void changedBaselineStopsBeforeTransfer() {
+        WatchTrial.start(false);
+        main.idle();
+        seven("cw2.iwf",0);
+        trial.result(new byte[]{0,1});
+        list("cw2.iwf",0);
+        verify(support,never()).trialSend(any(),anyInt());
+        verify(support,never()).trialDelete();
+    }
+
+    @Test public void occupiedNamesAndForeignChangesAreProtected() {
+        var base = java.util.Set.of("cw1.iwf","static_3.iwf");
+        String copy=WatchTrialGuard.next(base);
+        assertEquals("static_4.iwf",copy);
+        var now=new java.util.HashSet<>(base);
+        now.add(copy);
+        assertFalse(WatchTrialGuard.canRemove(now,3,"cw1.iwf","ack","cw1.iwf",base,"static_3.iwf"));
+        assertTrue(WatchTrialGuard.canRemove(now,3,"cw1.iwf","ack","cw1.iwf",base,copy));
+        now.remove("static_3.iwf");
+        now.add("cw2.iwf");
+        assertFalse(WatchTrialGuard.canRemove(now,3,"cw1.iwf","ack","cw1.iwf",base,copy));
+    }
 }
