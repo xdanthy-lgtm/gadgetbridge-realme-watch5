@@ -298,8 +298,9 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
             return;
         }
         if (packet.cmd == VeryFitConstants.FRAMED_WATCHFACE_LIST) {
-            if(packet.crcValid)trial.list(packet.payload);
             handleWatchfaces(packet.payload);
+            // Publish only after the BLE thread has rebuilt the inventory used by trialRoom.
+            if(packet.crcValid)trial.list(packet.payload);
             return;
         }
         if (packet.cmd == VeryFitConstants.FRAMED_WATCHFACE) {
