@@ -30,6 +30,25 @@ final class VoiceProfiles extends BroadcastReceiver implements BluetoothProfile.
         device = adapter.getRemoteDevice(address);
     }
 
+    /** Read existing Android profile state only, without initiating SDP or a connection. */
+    static void snapshot(Context context, String address) {
+        if (active != null || !BluetoothAdapter.checkBluetoothAddress(address)) return;
+        try {
+            VoiceProfiles scan = new VoiceProfiles(context, address);
+            active = scan;
+            scan.sdp = "Vinculado=" + (scan.device.getBondState() == BluetoothDevice.BOND_BONDED);
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                if (active == scan) scan.close();
+            }, 4000);
+            scan.adapter.getProfileProxy(context, scan, BluetoothProfile.HEADSET);
+            scan.adapter.getProfileProxy(context, scan, BluetoothProfile.A2DP);
+            scan.show();
+        } catch (RuntimeException e) {
+            if (active != null) active.close();
+            WatchExtras.profileStatus("Perfiles sin datos");
+        }
+    }
+
     static void query(Context context, String address) {
         if (active != null) return;
         if (!BluetoothAdapter.checkBluetoothAddress(address)) {
@@ -100,7 +119,11 @@ final class VoiceProfiles extends BroadcastReceiver implements BluetoothProfile.
         try {
             if (this != active) return;
             String state = String.valueOf(proxy.getConnectionState(device));
-            if (profile == BluetoothProfile.HEADSET) hfp = state;
+            if (profile == BluetoothProfile.HEADSET) {
+                hfp = state;
+                try { hfp += " (total=" + proxy.getConnectedDevices().size() + ")"; }
+                catch (RuntimeException ignored) { /* Individual state remains useful. */ }
+            }
             if (profile == BluetoothProfile.A2DP) a2dp = state;
             show();
         } catch (RuntimeException ignored) {
@@ -116,16 +139,14 @@ final class VoiceProfiles extends BroadcastReceiver implements BluetoothProfile.
         boolean sco = false, stereo = false;
         try {
             AudioManager manager = context.getSystemService(AudioManager.class);
-            for (AudioDeviceInfo d : manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            AudioDeviceInfo[] outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+            for (AudioDeviceInfo d : outputs) {
                 if (!device.getAddress().equalsIgnoreCase(d.getAddress())) continue;
                 sco |= d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO;
                 stereo |= d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP;
             }
-            boolean available = false;
-            for (AudioDeviceInfo d : manager.getAvailableCommunicationDevices()) {
-                if (VoiceRoute.TRACK_FIRST.accepts(android.os.Build.VERSION.SDK_INT, d.getType(),
-                        device.getAddress(), d.getAddress())) available = true;
-            }
+            boolean available = VoiceDevices.scan(VoiceRoute.TRACK_FIRST, device.getAddress(),
+                    manager.getAvailableCommunicationDevices(), outputs).device() != null;
             String text = sdp + "\nPerfiles HFP " + hfp + " · A2DP " + a2dp +
                     "\nSalidas SCO " + sco + " · A2DP " + stereo + " · SCO seleccionable " + available + decoders;
             WatchExtras.profileStatus(text);

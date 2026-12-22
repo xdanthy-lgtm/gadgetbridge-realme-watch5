@@ -142,7 +142,7 @@ public final class WatchExtras extends Activity {
   button("Limpiar exclusivamente la carátula temporal de prueba",WatchTrial::clean);
  }
  private void audioPanel(){
-  text("Versión 9.1 · Solo tonos sintéticos. El audio privado está bloqueado.");
+  text("Versión 9.2 · Solo tonos sintéticos. El audio privado está bloqueado.");
   text("Espera la confirmación del usuario antes de pulsar Play. Si oyes el Pixel, detén la prueba.");
   for(VoiceRoute route:VoiceRoute.values())button("Elegir "+route.label,()->voice(v->v.route(route)));
   profileView=new TextView(this);box.addView(profileView);

@@ -216,7 +216,69 @@ public class WatchVoiceTest {
         assertEquals(100,stream.position());
     }
 
+    private AudioDeviceInfo port(int id, String address) {
+        AudioDeviceInfo device = mock(AudioDeviceInfo.class);
+        when(device.isSink()).thenReturn(true);
+        when(device.getId()).thenReturn(id);
+        when(device.getAddress()).thenReturn(address);
+        when(device.getType()).thenReturn(AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        return device;
+    }
+
+    @Test public void maskedPortRequiresUniqueLiveEvidenceOfSameIdTypeAndAddress() {
+        String address = "10:11:22:33:44:55";
+        AudioDeviceInfo masked = port(6,"02:00:00:00:00:00");
+        AudioDeviceInfo watch = port(6,address);
+        AudioDeviceInfo other = port(6,"10:11:22:33:44:56");
+        var route = VoiceRoute.TRACK_FIRST;
+        assertFalse(VoiceDevices.matches(route,address,masked,null));
+        assertFalse(VoiceDevices.matches(route,address,masked,new AudioDeviceInfo[]{port(7,address)}));
+        assertFalse(VoiceDevices.matches(route,address,masked,new AudioDeviceInfo[]{other}));
+        assertFalse(VoiceDevices.matches(route,address,other,new AudioDeviceInfo[]{watch}));
+        assertFalse(VoiceDevices.matches(route,address,masked,new AudioDeviceInfo[]{watch,other}));
+        assertTrue(VoiceDevices.matches(route,address,masked,new AudioDeviceInfo[]{watch}));
+        assertTrue(VoiceDevices.scan(route,address,java.util.List.of(masked,watch),new AudioDeviceInfo[]{watch}).ambiguous());
+        var missing = VoiceDevices.scan(route,address,java.util.List.of(masked),new AudioDeviceInfo[]{other});
+        assertNull(missing.device());
+        assertTrue(missing.status().contains("oculta"));
+        assertFalse(missing.status().contains("10:11"));
+        when(watch.getType()).thenReturn(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
+        assertFalse(VoiceDevices.matches(route,address,masked,new AudioDeviceInfo[]{watch}));
+    }
+
+    @Test public void absentScoNeverRequestsWrongPortAndReleasesFocusAndMode() {
+        Context app = mock(Context.class);
+        AudioManager sound = mock(AudioManager.class);
+        when(app.getSystemService(AudioManager.class)).thenReturn(sound);
+        when(sound.requestAudioFocus(any(android.media.AudioFocusRequest.class)))
+                .thenReturn(AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+        when(sound.getMode()).thenReturn(AudioManager.MODE_NORMAL,AudioManager.MODE_IN_COMMUNICATION);
+        when(sound.getAvailableCommunicationDevices()).thenReturn(java.util.List.of());
+        String[] end = {null};
+        VoiceOutput output = new VoiceOutput(app, () -> true, (event,stage,pos) -> {
+            if (stage == VoiceOutput.Stage.ENDED) end[0] = event;
+        },new byte[480000],0,0);
+        output.play("10:11:22:33:44:55");
+        var clock = shadowOf(Looper.getMainLooper());
+        clock.idleFor(3900,java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertNull(end[0]);
+        clock.idleFor(300,java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertTrue(end[0].contains("Sin salida seleccionable"));
+        assertFalse(output.completed());
+        verify(sound,never()).setCommunicationDevice(any());
+        verify(sound).setMode(AudioManager.MODE_NORMAL);
+        verify(sound).abandonAudioFocusRequest(any());
+    }
+
     @Test public void stopsAndFlushesOnEarpieceFallback() {
+        exerciseSco(false);
+    }
+
+    @Test public void delayedPublicationUsesOneScoRequestAndFullWarmup() {
+        exerciseSco(true);
+    }
+
+    private void exerciseSco(boolean late) {
         for (VoiceRoute route : new VoiceRoute[]{VoiceRoute.TRACK_FIRST,VoiceRoute.DEVICE_FIRST}) {
             Context app = mock(Context.class);
             AudioManager sound = mock(AudioManager.class);
@@ -227,7 +289,7 @@ public class WatchVoiceTest {
             when(watch.getAddress()).thenReturn(address);
             when(watch.getId()).thenReturn(42);
             when(watch.getType()).thenReturn(AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
-            when(sound.getAvailableCommunicationDevices()).thenReturn(java.util.List.of(watch));
+            when(sound.getAvailableCommunicationDevices()).thenReturn(late ? java.util.List.of() : java.util.List.of(watch));
             when(sound.requestAudioFocus(any(android.media.AudioFocusRequest.class)))
                     .thenReturn(AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
             when(sound.setCommunicationDevice(watch)).thenReturn(true);
@@ -252,6 +314,14 @@ public class WatchVoiceTest {
                 },tone,0,35);
                 output.play(address,route);
                 var clock = shadowOf(Looper.getMainLooper());
+                if (late) {
+                    clock.idleFor(3000,java.util.concurrent.TimeUnit.MILLISECONDS);
+                    verify(sound,never()).setCommunicationDevice(any());
+                    assertEquals(0,counts[0]);
+                    when(sound.getAvailableCommunicationDevices()).thenReturn(java.util.List.of(watch));
+                    clock.idleFor(200,java.util.concurrent.TimeUnit.MILLISECONDS);
+                }
+                verify(sound).setCommunicationDevice(watch);
                 clock.idleFor(1400,java.util.concurrent.TimeUnit.MILLISECONDS);
                 assertEquals(0,counts[1]);
                 clock.idleFor(300,java.util.concurrent.TimeUnit.MILLISECONDS);

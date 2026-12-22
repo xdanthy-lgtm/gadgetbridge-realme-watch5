@@ -39,8 +39,13 @@ final class VoiceOutput {
     private final int duration;
     private int gain, progress;
     private long hfpUp = -1;
+    private boolean completed;
+    boolean completed() { return completed; }
     private boolean closed, mode, selected, focused, matched, routed;
     private AudioDeviceInfo target;
+    private String watchAddress;
+    private long trackStart;
+    private static final long DISCOVERY_MS = 4000;
     private AudioTrack track;
     private AudioFocusRequest focus;
 
@@ -56,7 +61,8 @@ final class VoiceOutput {
 
     private boolean same(AudioDeviceInfo device) {
         return device != null && target != null && device.getId() == target.getId()
-                && route.accepts(android.os.Build.VERSION.SDK_INT, device.getType(), target.getAddress(), device.getAddress());
+                && VoiceDevices.matches(route, watchAddress, device, VoiceDevices.needsLookup(device)
+                        ? manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) : null);
     }
 
     private boolean onlyWatch() {
@@ -69,10 +75,10 @@ final class VoiceOutput {
 
     private final BroadcastReceiver bluetooth = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent intent) {
-            if (closed || target == null) return;
+            if (closed || watchAddress == null) return;
             try {
                 BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice.class);
-                if (device == null || !target.getAddress().equalsIgnoreCase(device.getAddress())) return;
+                if (device == null || !watchAddress.equalsIgnoreCase(device.getAddress())) return;
                 int state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1);
                 if (route == VoiceRoute.MEDIA && BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED.equals(intent.getAction())
                         && state != BluetoothProfile.STATE_CONNECTED) {
@@ -97,16 +103,19 @@ final class VoiceOutput {
     private final AudioDeviceCallback devices = new AudioDeviceCallback() {
         @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
             for (AudioDeviceInfo device : removed) {
-                if (same(device)) stop("Salida del reloj retirada");
+                if (target != null && device.getId() == target.getId()) stop("Salida del reloj retirada");
             }
         }
     };
 
     private final AudioManager.OnCommunicationDeviceChangedListener communication = device -> {
-        if (closed) return;
-        WatchExtras.trace("v9 comunicación coincide=" + same(device) + " ms=" + (SystemClock.elapsedRealtime() - started));
-        if (same(device)) matched = true;
-        else if (matched) stop("Cambió la salida de comunicación");
+        if (closed || target == null) return;
+        try {
+            boolean exact = same(device);
+            WatchExtras.trace("v9 comunicación coincide=" + exact + " ms=" + (SystemClock.elapsedRealtime() - started));
+            if (exact) matched = true;
+            else if (matched) stop("Cambió la salida de comunicación");
+        } catch (RuntimeException e) { stop("Ruta de comunicación desconocida"); }
     };
 
     void play(String address) { play(address, VoiceRoute.TRACK_FIRST); }
@@ -137,16 +146,7 @@ final class VoiceOutput {
                 stop("A2DP requiere verificar todas las salidas en Android 16 o superior");
                 return;
             }
-            java.util.List<AudioDeviceInfo> candidates = media
-                    ? java.util.Arrays.asList(manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS))
-                    : manager.getAvailableCommunicationDevices();
-            for (AudioDeviceInfo candidate : candidates) {
-                if (!candidate.isSink() || !route.accepts(android.os.Build.VERSION.SDK_INT,
-                        candidate.getType(), address, candidate.getAddress())) continue;
-                if (target != null) { stop("Ruta ambigua"); return; }
-                target = candidate;
-            }
-            if (target == null) { stop("Sin salida coincidente para " + route.label); return; }
+            watchAddress = address;
             AudioAttributes attributes = new AudioAttributes.Builder()
                     .setUsage(media ? AudioAttributes.USAGE_MEDIA : AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
@@ -166,10 +166,43 @@ final class VoiceOutput {
                 manager.addOnCommunicationDeviceChangedListener(handler::post, communication);
                 manager.setMode(AudioManager.MODE_IN_COMMUNICATION);
                 mode = true;
-                if (route == VoiceRoute.DEVICE_FIRST) {
-                    requestSco();
-                    if (closed) return;
+            }
+            discover(attributes, true);
+        } catch (RuntimeException e) { stop("Error de preparación de audio"); }
+    }
+
+    // One user request. Poll only the public inventories while Android publishes
+    // communication devices. No track or SCO request until the exact port is known.
+    private void discover(AudioAttributes attributes, boolean initial) {
+        if (closed || target != null) return;
+        try {
+            boolean media = route == VoiceRoute.MEDIA;
+            long elapsed = SystemClock.elapsedRealtime() - started;
+            int currentMode = manager.getMode();
+            if (!connected.getAsBoolean() || manager.isMusicActive()
+                    || (currentMode != AudioManager.MODE_NORMAL && (media || currentMode != AudioManager.MODE_IN_COMMUNICATION))) {
+                stop("Reloj desconectado o audio ocupado");
+                return;
+            }
+            AudioDeviceInfo[] outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+            var candidates = media ? java.util.Arrays.asList(outputs) : manager.getAvailableCommunicationDevices();
+            var scan = VoiceDevices.scan(route, watchAddress, candidates, outputs);
+            if (initial || scan.device() != null || elapsed >= DISCOVERY_MS)
+                WatchExtras.trace("v9 inventario ms=" + elapsed + " " + scan.status());
+            if (scan.device() == null) {
+                if (media || scan.ambiguous() || elapsed >= DISCOVERY_MS) {
+                    stop(scan.status());
+                    return;
                 }
+                if (initial) report("Esperando salida de comunicación");
+                handler.postDelayed(() -> discover(attributes, false), 200);
+                return;
+            }
+            target = scan.device();
+            trackStart = SystemClock.elapsedRealtime();
+            if (route == VoiceRoute.DEVICE_FIRST) {
+                requestSco();
+                if (closed) return;
             }
             track = new AudioTrack.Builder().setAudioAttributes(attributes)
                     .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -212,7 +245,7 @@ final class VoiceOutput {
     private void pump() {
         if (closed) return;
         try {
-            long elapsed = SystemClock.elapsedRealtime() - started;
+            long elapsed = SystemClock.elapsedRealtime() - trackStart;
             int currentMode = manager.getMode();
             boolean media = route == VoiceRoute.MEDIA;
             boolean ready = currentMode == (media ? AudioManager.MODE_NORMAL : AudioManager.MODE_IN_COMMUNICATION);
@@ -260,6 +293,7 @@ final class VoiceOutput {
 
     private void stop(String reason, boolean complete) {
         if (closed) return;
+        completed = complete;
         closed = true;
         handler.removeCallbacksAndMessages(null);
 

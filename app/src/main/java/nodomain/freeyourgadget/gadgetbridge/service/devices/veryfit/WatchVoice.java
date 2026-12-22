@@ -37,6 +37,7 @@ public final class WatchVoice {
     private volatile boolean alive = true;
     private volatile int epoch;
     private int gain = 35;
+    private String verifiedAddress;
     private long demoId;
     private VoiceOutput output;
     private AtomicBoolean decoding;
@@ -175,6 +176,7 @@ public final class WatchVoice {
 
     void route(VoiceRoute requested) {
         if (output != null || decoding != null) { status("Pausa antes de cambiar la ruta"); return; }
+        if (route != requested) verifiedAddress = null;
         route = requested;
         status("Ruta elegida");
     }
@@ -190,13 +192,19 @@ public final class WatchVoice {
     // No note, decoder or notification is involved. A successful probe is not proof of audibility.
     void probe() {
         if (output != null || decoding != null || !available()) return;
+        verifiedAddress = null;
+        String address = host.callAddress();
+        VoiceProfiles.snapshot(context, address);
         leave("Preparando comprobación de ruta");
         WatchExtras.trace("v9 prueba silenciosa 5 s");
         output = new VoiceOutput(context, this::connected, (event, stage, position) -> {
-            if (stage == VoiceOutput.Stage.ENDED) output = null;
+            if (stage == VoiceOutput.Stage.ENDED) {
+                if (output != null && output.completed() && connected()) verifiedAddress = address;
+                output = null;
+            }
             status("Prueba silenciosa · " + event);
         }, new byte[5 * VoiceNote.RATE * 2], 0, 0);
-        output.play(host.callAddress(), route);
+        output.play(address, route);
     }
 
     void demo(int seconds) {
@@ -290,6 +298,10 @@ public final class WatchVoice {
         if (output != null || decoding != null) return;
         VoiceNote note = queue.selected();
         if (note == null) return;
+        if (verifiedAddress == null || !verifiedAddress.equalsIgnoreCase(host.callAddress())) {
+            status("Completa primero el silencio de 5 s en esta ruta");
+            return;
+        }
         if (!PRIVATE_AUDIO && !note.synthetic()) { status("Audio privado bloqueado"); return; }
         AtomicBoolean cancel = new AtomicBoolean();
         decoding = cancel;
@@ -301,6 +313,10 @@ public final class WatchVoice {
                     main.post(() -> {
                         if (cancel.get() || !connected() || !queue.active(now()) || note != queue.selected()) return;
                         decoding = null;
+                        if (verifiedAddress == null || !verifiedAddress.equalsIgnoreCase(host.callAddress())) {
+                            status("Cambió la dirección de llamadas");
+                            return;
+                        }
                         output = new VoiceOutput(context, this::connected, (event, stage, position) -> {
                             if (stage == VoiceOutput.Stage.ENDED) {
                                 output = null;
@@ -313,7 +329,7 @@ public final class WatchVoice {
                             status(event);
                             update();
                         }, data, note.position, gain);
-                        output.play(host.callAddress(), route);
+                        output.play(verifiedAddress, route);
                     });
                 } catch (Exception e) {
                     main.post(() -> { if (!cancel.get()) pause("Error de decodificación Opus"); });
@@ -350,6 +366,7 @@ public final class WatchVoice {
     }
 
     void reset() {
+        verifiedAddress = null;
         epoch++;
         receive = false;
         synchronized (pending) { pending.clear(); }
