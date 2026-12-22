@@ -52,6 +52,39 @@ public class WatchVoiceTest {
         return new VoiceNote(new VoiceNote.Attachment("key", n, "Tono", uri), new byte[0], n);
     }
 
+    @Test public void routesNeverSubstituteAnotherOutput() {
+        String watch = "10:11:22:33:44:55";
+        for (VoiceRoute route : VoiceRoute.values()) {
+            int wanted = route == VoiceRoute.MEDIA ? android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                    : android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO;
+            assertTrue(route.accepts(36, wanted, watch, watch));
+            assertFalse(route.accepts(36, wanted, watch, "10:11:22:33:44:56"));
+            assertFalse(route.accepts(36, wanted, watch, null));
+            assertFalse(route.accepts(36, android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, watch, watch));
+            assertFalse(route.accepts(36, android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, watch, watch));
+            assertEquals(route != VoiceRoute.MEDIA,route.accepts(35,wanted,watch,watch));
+        }
+    }
+
+    @Test public void onlyPackagedProbesMayPlay() {
+        assertFalse(WatchVoice.PRIVATE_AUDIO);
+        for(int n : new int[]{5,15,30,60,7,0,61}) {
+            var source = new VoiceNote.Attachment("synthetic", 1, "Tono " + n, Uri.parse("content://synthetic/voice" + n));
+            assertEquals(n==5 || n==15 || n==30 || n==60, new VoiceNote(source,new byte[0],n).synthetic());
+            assertFalse(note(n).synthetic());
+            assertFalse(new VoiceNote(source,new byte[0],n+1).synthetic());
+        }
+    }
+
+    @Test public void serialAndSourceDoNotMeanA2dpSink() {
+        String result = VoiceProfiles.describe(new ParcelUuid[]{
+                ParcelUuid.fromString("00001101-0000-1000-8000-00805f9b34fb"),
+                ParcelUuid.fromString("0000110a-0000-1000-8000-00805f9b34fb")});
+        assertTrue(result.contains("Audio Sink false"));
+        assertTrue(result.contains("Audio Source true"));
+        assertTrue(result.contains("SPP true"));
+    }
+
     @Test public void associatesOnlyLastIncomingAudioWithExactKeyAndSender() {
         Notification n = notification(sender, uri, "audio/ogg", false);
         assertEquals(note(10).source, VoiceNote.extract("key", n));
@@ -126,6 +159,26 @@ public class WatchVoiceTest {
         assertEquals(PCM, gate.check(1700, true, true));
         assertEquals(VoiceOutput.Gate.Decision.STOP, gate.check(1701, true, false));
         assertEquals(VoiceOutput.Gate.Decision.STOP, new VoiceOutput.Gate().check(8000, false, false));
+    }
+
+    @Test public void legacyFolderAndUnapprovedProbesCannotPlay() {
+        WatchExtras.prefs(context).edit().putBoolean("permanent",true).commit();
+        try {
+            assertFalse(WatchExtras.control(context,1));
+            assertFalse(WatchExtras.armed());
+            for (VoiceRoute route : VoiceRoute.values()) {
+                AtomicBoolean ended = new AtomicBoolean();
+                VoiceOutput probe = new VoiceOutput(context, () -> false, (event,stage,position) -> {
+                    assertEquals(VoiceOutput.Stage.ENDED,stage);
+                    assertFalse(ended.getAndSet(true));
+                }, new byte[5 * VoiceNote.RATE * 2],0,0);
+                probe.play("10:11:22:33:44:55",route);
+                assertTrue(ended.get());
+                probe.stop("stop");
+            }
+        } finally {
+            WatchExtras.prefs(context).edit().remove("permanent").commit();
+        }
     }
 
     @Test public void noOutputWithoutExactDeviceAndStopIsIdempotent() {

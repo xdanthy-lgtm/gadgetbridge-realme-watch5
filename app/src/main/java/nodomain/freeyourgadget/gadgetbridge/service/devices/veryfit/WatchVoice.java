@@ -30,6 +30,9 @@ public final class WatchVoice {
     private final Context context;
     private final VoiceQueue queue = new VoiceQueue();
     private final LinkedHashMap<Integer, VoiceNote.Attachment> pending = new LinkedHashMap<>();
+    // Production input stays locked until an exclusive route has been demonstrated on hardware.
+    static final boolean PRIVATE_AUDIO = false;
+    private VoiceRoute route = VoiceRoute.TRACK_FIRST;
     private volatile boolean receive;
     private volatile boolean alive = true;
     private volatile int epoch;
@@ -54,7 +57,7 @@ public final class WatchVoice {
             if (!host.getDevice().isInitialized()) return;
             if (current != null) current.reset();
             current = new WatchVoice(host);
-            WatchExtras.audioStatus("Audio v8 desactivado");
+            WatchExtras.audioStatus("Audio v9 desactivado");
         });
     }
 
@@ -82,7 +85,7 @@ public final class WatchVoice {
      * DeviceService has applied the user's privacy rules and forwarded the same id and key. */
     public static void capture(String pkg, Notification n, int id, String key) {
         WatchVoice v = current;
-        if (v == null || !v.receive || !"com.whatsapp".equals(pkg)) return;
+        if (!PRIVATE_AUDIO || v == null || !v.receive || !"com.whatsapp".equals(pkg)) return;
         try {
             VoiceNote.Attachment a = VoiceNote.extract(key, n);
             if (a == null) return;
@@ -93,13 +96,13 @@ public final class WatchVoice {
             }
             main.postDelayed(() -> { synchronized (v.pending) { v.pending.remove(id, a); } }, 10000);
         } catch (RuntimeException ignored) {
-            WatchExtras.trace("v8 adjunto inválido");
+            WatchExtras.trace("v9 adjunto inválido");
         }
     }
 
     static void forwarded(VeryFitSupport host, int id, String key, String sender, String body) {
         WatchVoice v = current;
-        if (v == null || v.host != host || !v.receive) return;
+        if (!PRIVATE_AUDIO || v == null || v.host != host || !v.receive) return;
         VoiceNote.Attachment a;
         synchronized (v.pending) { a = v.pending.remove(id); }
         if (a != null && a.key().equals(key) && a.sender().equals(sender) &&
@@ -107,6 +110,7 @@ public final class WatchVoice {
     }
 
     private void load(VoiceNote.Attachment a, int fixture) {
+        if (!VoiceRoute.fixture(fixture) && !(fixture == 0 && PRIVATE_AUDIO && receive)) return;
         int token = epoch;
         try {
             worker.execute(() -> {
@@ -133,7 +137,7 @@ public final class WatchVoice {
 
     private void status(String text) {
         VoiceNote selected = queue.selected();
-        WatchExtras.audioStatus(text + (selected == null ? "" :
+        WatchExtras.audioStatus(text + " · " + route.label + (selected == null ? "" :
                 "\n" + selected.label() + " · " + queue.count() + " en memoria · " + gain + "%"));
     }
 
@@ -157,30 +161,51 @@ public final class WatchVoice {
     }
 
     private boolean available() {
-        if (WatchExtras.armed() || WatchExtras.prefs(context).getBoolean("permanent", false)
+        if (WatchExtras.armed()
                 || Sound.owns || Sound.mp != null || Sound.selection != null || WatchExtras.after != null) {
             status("Finaliza primero el modo de notas de la carpeta");
             return false;
         }
-        if (context.getSystemService(AudioManager.class).isMusicActive()) {
+        if (output == null && context.getSystemService(AudioManager.class).isMusicActive()) {
             status("Música activa · mando sin cambios");
             return false;
         }
         return connected();
     }
 
+    void route(VoiceRoute requested) {
+        if (output != null || decoding != null) { status("Pausa antes de cambiar la ruta"); return; }
+        route = requested;
+        status("Ruta elegida");
+    }
+
     void enable() {
+        if (!PRIVATE_AUDIO) { status("Audio privado bloqueado"); return; }
         if (!available()) return;
         reset();
         receive = true;
         status("Recepción habilitada solo hasta desconectar");
     }
 
+    // No note, decoder or notification is involved. A successful probe is not proof of audibility.
+    void probe() {
+        if (output != null || decoding != null || !available()) return;
+        leave("Preparando comprobación de ruta");
+        WatchExtras.trace("v9 prueba silenciosa 5 s");
+        output = new VoiceOutput(context, this::connected, (event, stage, position) -> {
+            if (stage == VoiceOutput.Stage.ENDED) output = null;
+            status("Prueba silenciosa · " + event);
+        }, new byte[5 * VoiceNote.RATE * 2], 0, 0);
+        output.play(host.callAddress(), route);
+    }
+
     void demo(int seconds) {
+        if (!VoiceRoute.fixture(seconds)) return;
         if (!available()) return;
         if (output != null || decoding != null) { status("Pausa primero el audio"); return; }
         if (receive) reset();
         leave("Cargando tono sintético");
+        WatchExtras.trace("v9 cargar segundos=" + seconds);
         androidx.core.app.Person sender = new androidx.core.app.Person.Builder().setName("Tono " + seconds).build();
         androidx.core.app.NotificationCompat.MessagingStyle style = new androidx.core.app.NotificationCompat.MessagingStyle(
                 new androidx.core.app.Person.Builder().setName("Local").build());
@@ -195,11 +220,12 @@ public final class WatchVoice {
     }
 
     void arm() {
+        if (output != null || decoding != null) { status("Espera al final de la prueba o detén el audio"); return; }
         if (queue.selected() == null) { status("Sin notas"); return; }
         if (!available()) return;
         queue.arm(now());
         update();
-        status("Mando de audio v8 · 3 min");
+        status("Mando de audio v9 · 3 min");
     }
 
     static boolean usingOutput() {
@@ -237,8 +263,10 @@ public final class WatchVoice {
     }
 
     void command(int key, int volume) {
-        if (!queue.active(now()) || !connected()) { status("Activa el mando de audio v8"); return; }
-        if (!available()) { leave("Mando devuelto a música"); return; }
+        if (key == MEDIA_PAUSE && output != null && !queue.active(now())) { pause("Pausa"); return; }
+        if (!queue.active(now()) || !connected()) { status("Activa el mando de audio v9"); return; }
+        if (key != MEDIA_PAUSE && !available()) { leave("Mando devuelto a música"); return; }
+        WatchExtras.trace("v9 tecla=" + key);
         queue.arm(now());
         switch (key) {
             case MEDIA_PLAY -> play();
@@ -262,6 +290,7 @@ public final class WatchVoice {
         if (output != null || decoding != null) return;
         VoiceNote note = queue.selected();
         if (note == null) return;
+        if (!PRIVATE_AUDIO && !note.synthetic()) { status("Audio privado bloqueado"); return; }
         AtomicBoolean cancel = new AtomicBoolean();
         decoding = cancel;
         status("Decodificando Opus");
@@ -277,11 +306,14 @@ public final class WatchVoice {
                                 output = null;
                                 note.position = position;
                                 playing = false;
-                            } else playing = stage == VoiceOutput.Stage.PLAYING;
+                            } else {
+                                playing = stage == VoiceOutput.Stage.PLAYING;
+                                if (playing) note.position = position;
+                            }
                             status(event);
                             update();
                         }, data, note.position, gain);
-                        output.play(host.callAddress());
+                        output.play(host.callAddress(), route);
                     });
                 } catch (Exception e) {
                     main.post(() -> { if (!cancel.get()) pause("Error de decodificación Opus"); });
@@ -321,8 +353,8 @@ public final class WatchVoice {
         epoch++;
         receive = false;
         synchronized (pending) { pending.clear(); }
-        leave("Audio v8 detenido");
+        leave("Audio v9 detenido");
         queue.clear();
-        status("Audio v8 desactivado · memoria vacía");
+        status("Audio v9 desactivado · memoria vacía");
     }
 }

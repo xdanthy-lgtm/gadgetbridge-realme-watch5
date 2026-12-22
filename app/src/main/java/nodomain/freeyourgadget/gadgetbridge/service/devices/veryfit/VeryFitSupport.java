@@ -1194,7 +1194,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
     void voiceMusic(String label, int seconds, int position, boolean playing, int gain) {
         MusicSpec spec = new MusicSpec();
         spec.setTrack(label);
-        spec.setArtist("Audio v8");
+        spec.setArtist("Audio v9");
         spec.setDuration(seconds);
         MusicStateSpec state = new MusicStateSpec();
         state.setState((byte) (playing ? MusicStateSpec.STATE_PLAYING : MusicStateSpec.STATE_PAUSED));
@@ -1751,12 +1751,12 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         try {
             final TransactionBuilder builder = performInitialized("voice notice");
             write(builder, protocol.framed(VeryFitConstants.FRAMED_NOTIFICATION,
-                    VeryFitProtocol.notification(--voiceId, slot, "Audio v8", label,
+                    VeryFitProtocol.notification(--voiceId, slot, "Audio v9", label,
                             offerFind ? "Buscar teléfono · 60 s" : "Nota guardada")));
             builder.queue();
             return true;
         } catch (IOException e) {
-            WatchExtras.trace("v8 aviso no enviado");
+            WatchExtras.trace("v9 aviso no enviado");
             return false;
         }
     }

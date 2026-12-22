@@ -93,6 +93,7 @@ class Sound {
   }catch(Exception e){show("No se pudo abrir la nota de prueba");}
  }
  static void start(Context c,Uri u){
+  if(!WatchVoice.PRIVATE_AUDIO){show("Modo antiguo de audio bloqueado");return;}
   if(WatchVoice.usingOutput()){show("Finaliza el mando de audio v8");return;}
   stop("Buscando el reloj");
   am=c.getApplicationContext().getSystemService(AudioManager.class);

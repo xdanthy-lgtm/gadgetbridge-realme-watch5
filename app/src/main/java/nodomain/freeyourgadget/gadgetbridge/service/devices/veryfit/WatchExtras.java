@@ -52,13 +52,14 @@ public final class WatchExtras extends Activity {
  static void refresh(){
   if(visible!=null)visible.runOnUiThread(()->{
    if(visible==null)return;
-   visible.state.setText(info+"\n"+Sound.status+"\n"+(armed()?"Play del reloj · nota "+(index+1):"Play del reloj · música"));
+   visible.state.setText(WatchVoice.PRIVATE_AUDIO?info+"\n"+Sound.status+"\n"+(armed()?"Play del reloj · nota "+(index+1):"Play del reloj · música"):Sound.status);
   });
   if(!Folder.busy&&after!=null){Runnable r=after;after=null;r.run();}
  }
  static Uri paused; static int position;
- static boolean armed(){return SystemClock.elapsedRealtime()<voiceUntil;}
+ static boolean armed(){return WatchVoice.PRIVATE_AUDIO && SystemClock.elapsedRealtime()<voiceUntil;}
  static boolean control(Context c,int key){
+  if(!WatchVoice.PRIVATE_AUDIO)return false;
   if(android.os.Build.VERSION.SDK_INT>=33 && prefs(c).getBoolean("permanent",false))voiceUntil=Long.MAX_VALUE;
   if(android.os.Build.VERSION.SDK_INT<33||(!armed()&&Sound.mp==null))return false;
   if(key!=1&&key!=2&&key!=4&&key!=5)return false;
@@ -74,7 +75,7 @@ public final class WatchExtras extends Activity {
  void button(String name,Runnable run){Button b=new Button(this);b.setText(name);b.setAllCaps(false);b.setOnClickListener(v->run.run());box.addView(b);}
  void text(String msg){TextView t=new TextView(this);t.setText(msg);t.setTextSize(16);t.setPadding(0,28,0,20);box.addView(t);}
  void option(String key,String label){CheckBox t=new CheckBox(this);t.setText(label);t.setChecked(prefs(this).getBoolean(key,false));t.setOnCheckedChangeListener((v,on)->{prefs(this).edit().putBoolean(key,on).apply();if(key.equals("permanent")){voiceUntil=on?Long.MAX_VALUE:0;refresh();}});box.addView(t);}
- private static String voiceText="Audio v8 desactivado", profileText="Perfiles sin consultar";
+ private static String voiceText="Audio v9 desactivado", profileText="Perfiles sin consultar";
  private TextView voiceView, profileView;
 
  static void audioStatus(String message){
@@ -141,16 +142,19 @@ public final class WatchExtras extends Activity {
   button("Limpiar exclusivamente la carátula temporal de prueba",WatchTrial::clean);
  }
  private void audioPanel(){
-  text("Versión 8 · Audio experimental · Sin reproducción automática");
+  text("Versión 9 · Solo tonos sintéticos. El audio privado está bloqueado.");
+  text("Espera la confirmación del usuario antes de pulsar Play. Si oyes el Pixel, detén la prueba.");
+  for(VoiceRoute route:VoiceRoute.values())button("Elegir "+route.label,()->voice(v->v.route(route)));
   profileView=new TextView(this);box.addView(profileView);
   button("Consultar SDP y perfiles del reloj",()->voice(WatchVoice::profiles));
+  button("Comprobar ruta con silencio · 5 s",()->voice(WatchVoice::probe));
   voiceView=new TextView(this);voiceView.setTextSize(17);box.addView(voiceView);
-  text("Carga tonos individuales. El mando v8 reserva los controles de música durante 3 minutos desde la última tecla. Anterior elige una nota más antigua. Pulsa Play para escucharla.");
+  text("Carga tonos individuales. El mando v9 reserva los controles de música durante 3 minutos desde la última tecla. Anterior elige una nota más antigua. Pulsa Play para escucharla.");
   for(int n:new int[]{5,15,30,60})button("Cargar tono Opus · "+n+" s",()->voice(v->v.demo(n)));
-  button("Activar mando de audio v8",()->voice(WatchVoice::arm));
+  button("Activar mando de audio v9",()->voice(WatchVoice::arm));
   button("Play o reanudar en el reloj",()->voice(v->v.command(1,0)));
-  button("Pausar audio v8",()->voice(v->v.command(2,0)));
-  button("Detener audio v8 y vaciar memoria",()->voice(WatchVoice::reset));
+  button("Pausar audio v9",()->voice(v->v.command(2,0)));
+  button("Detener audio v9 y vaciar memoria",()->voice(WatchVoice::reset));
   text("Límite de la caché en memoria");
   RadioGroup sizes=new RadioGroup(this);
   for(int n:new int[]{3,5,10}){
@@ -159,7 +163,7 @@ public final class WatchExtras extends Activity {
    x.setOnClickListener(view->{prefs(this).edit().putInt("voiceLimit",n).apply();voice(v->v.limit(n));});
   }
   box.addView(sizes);
-  button("Recepción experimental de WhatsApp",()->new android.app.AlertDialog.Builder(this)
+  if(WatchVoice.PRIVATE_AUDIO)button("Recepción experimental de WhatsApp",()->new android.app.AlertDialog.Builder(this)
     .setTitle("Solo después de validar la salida")
     .setMessage("Durante las pruebas usa solo tonos y pulsa Cancelar. Esta opción guarda adjuntos de audio y remitentes en memoria hasta la desconexión. Android podría emitir un fragmento en el teléfono al perder la ruta. Activarla borra los tonos cargados.")
     .setNegativeButton("Cancelar",null).setPositiveButton("Activar esta sesión",(d,i)->voice(WatchVoice::enable)).show());
@@ -205,6 +209,7 @@ public final class WatchExtras extends Activity {
   photoStatus=new TextView(this);photoStatus.setTextSize(16);photoStatus.setText(imageStatus);box.addView(photoStatus);
   option("nativeWA","Usar el identificador alternativo de WhatsApp");
   text("Personaliza hasta 10 respuestas en Ajustes del reloj → Notificaciones → Respuestas predefinidas.");
+  if(WatchVoice.PRIVATE_AUDIO){
   text("Notas locales de WhatsApp. Selecciona WhatsApp Voice Notes. Play inicia la última nota, Siguiente selecciona una anterior y Pausa detiene. El reloj debe estar conectado para llamadas.");
   button("Elegir carpeta de notas",()->startActivityForResult(Folder.pick(),7));
   text("Si Android no ofrece el altavoz, pulsa Elegir salida y toca realme Watch 5 BT en Dispositivos conectados. El selector usa hasta 30 segundos de audio silencioso, sin llamada ni micrófono.");
@@ -219,6 +224,7 @@ public final class WatchExtras extends Activity {
   button("Usar el mando para notas durante 10 min",()->{voiceUntil=SystemClock.elapsedRealtime()+600000;index=0;Folder.scan(this);refresh();});
   option("permanent","Reservar Play del reloj para notas hasta desactivarlo. Puede sonar audio privado.");
   button("Detener y volver a música",()->{prefs(this).edit().putBoolean("permanent",false).apply();paused=null;voiceUntil=0;after=null;Sound.stop("Música");recreate();});
+  }
   option("pages","Dividir textos largos y limitar avisos repetidos");
   button("Aviso Android de prueba",()->{
    android.app.NotificationManager m=getSystemService(android.app.NotificationManager.class);
@@ -233,11 +239,11 @@ public final class WatchExtras extends Activity {
   text("Los avisos solo incluyen el contenido entregado por Android. Una respuesta rápida en una conversación real puede enviar un mensaje.");
  }
 
- public void onResume(){super.onResume();if(Build.VERSION.SDK_INT>=33){visible=this;voiceView.setText(voiceText);profileView.setText(profileText);trialView.setText(trialInfo);if(prefs(this).getBoolean("permanent",false))voiceUntil=Long.MAX_VALUE;Folder.scan(this);refresh();}}
+ public void onResume(){super.onResume();if(Build.VERSION.SDK_INT>=33){visible=this;voiceView.setText(voiceText);profileView.setText(profileText);trialView.setText(trialInfo);if(WatchVoice.PRIVATE_AUDIO){if(prefs(this).getBoolean("permanent",false))voiceUntil=Long.MAX_VALUE;Folder.scan(this);}refresh();}}
  public void onPause(){visible=null;super.onPause();}
  public void onActivityResult(int req,int result,Intent data){
   super.onActivityResult(req,result,data);
-  if(req==7&&result==RESULT_OK&&data!=null&&Folder.valid(data.getData())){
+  if(WatchVoice.PRIVATE_AUDIO&&req==7&&result==RESULT_OK&&data!=null&&Folder.valid(data.getData())){
    getContentResolver().takePersistableUriPermission(data.getData(),Intent.FLAG_GRANT_READ_URI_PERMISSION);Folder.scan(this);
   }
  }

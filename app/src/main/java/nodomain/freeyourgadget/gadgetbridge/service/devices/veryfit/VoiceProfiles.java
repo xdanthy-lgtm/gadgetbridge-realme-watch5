@@ -73,14 +73,16 @@ final class VoiceProfiles extends BroadcastReceiver implements BluetoothProfile.
 
     static String describe(ParcelUuid[] ids) {
         if (ids == null || ids.length == 0) return "sin datos";
-        boolean sink = false, hands = false, headset = false;
+        boolean source = false, spp = false, sink = false, hands = false, headset = false;
         for (ParcelUuid id : ids) {
             if (id == null) continue;
+            source |= id.toString().equals("0000110a-0000-1000-8000-00805f9b34fb");
+            spp |= id.toString().equals("00001101-0000-1000-8000-00805f9b34fb");
             sink |= id.toString().equals("0000110b-0000-1000-8000-00805f9b34fb");
             hands |= id.toString().equals("0000111e-0000-1000-8000-00805f9b34fb");
             headset |= id.toString().equals("00001108-0000-1000-8000-00805f9b34fb");
         }
-        return "Audio Sink " + sink + " · HFP " + hands + " · HSP " + headset;
+        return "Audio Sink " + sink + " · HFP " + hands + " · HSP " + headset + " · Audio Source " + source + " · SPP " + spp;
     }
 
     @Override public void onReceive(Context c, Intent intent) {
@@ -119,10 +121,15 @@ final class VoiceProfiles extends BroadcastReceiver implements BluetoothProfile.
                 sco |= d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO;
                 stereo |= d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP;
             }
+            boolean available = false;
+            for (AudioDeviceInfo d : manager.getAvailableCommunicationDevices()) {
+                if (VoiceRoute.TRACK_FIRST.accepts(android.os.Build.VERSION.SDK_INT, d.getType(),
+                        device.getAddress(), d.getAddress())) available = true;
+            }
             String text = sdp + "\nPerfiles HFP " + hfp + " · A2DP " + a2dp +
-                    "\nSalidas SCO " + sco + " · A2DP " + stereo + decoders;
+                    "\nSalidas SCO " + sco + " · A2DP " + stereo + " · SCO seleccionable " + available + decoders;
             WatchExtras.profileStatus(text);
-            WatchExtras.trace("v8 " + text.replace('\n', ' '));
+            WatchExtras.trace("v9 " + text.replace('\n', ' '));
         } catch (RuntimeException e) { WatchExtras.profileStatus("Salidas no accesibles"); }
     }
 

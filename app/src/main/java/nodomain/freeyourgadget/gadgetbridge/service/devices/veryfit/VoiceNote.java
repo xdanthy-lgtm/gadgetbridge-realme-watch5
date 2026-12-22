@@ -55,6 +55,12 @@ final class VoiceNote {
         this.seconds = seconds;
     }
 
+    boolean synthetic() {
+        return VoiceRoute.fixture(seconds) && "synthetic".equals(source.key())
+                && ("Tono " + seconds).equals(source.sender())
+                && Uri.parse("content://synthetic/voice" + seconds).equals(source.uri());
+    }
+
     String label() {
         return source.sender() + " · " + String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
     }

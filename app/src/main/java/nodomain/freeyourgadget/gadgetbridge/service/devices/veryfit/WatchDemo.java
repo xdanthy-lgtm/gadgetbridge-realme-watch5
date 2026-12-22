@@ -36,9 +36,9 @@ public final class WatchDemo extends BroadcastReceiver {
         else if("watchlab.v61.TRIAL".equals(i.getAction()))WatchTrial.start(false);
         else if("watchlab.v61.RESTORE".equals(i.getAction()))WatchTrial.start(true);
         else if("watchlab.v6.CHECK".equals(i.getAction()))media(c);
-        else if("watchlab.v5.ROUTE".equals(i.getAction()) && Build.VERSION.SDK_INT>=33)
+        else if(WatchVoice.PRIVATE_AUDIO && "watchlab.v5.ROUTE".equals(i.getAction()) && Build.VERSION.SDK_INT>=33)
             Sound.selectRoute(c.getApplicationContext());
-        else if("watchlab.v5.OPUS".equals(i.getAction()) && Build.VERSION.SDK_INT>=33 && Sound.mp==null)
+        else if(WatchVoice.PRIVATE_AUDIO && "watchlab.v5.OPUS".equals(i.getAction()) && Build.VERSION.SDK_INT>=33 && Sound.mp==null)
             Sound.sample(c.getApplicationContext());
     }
 
