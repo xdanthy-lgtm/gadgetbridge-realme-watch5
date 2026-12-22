@@ -142,12 +142,23 @@ public final class WatchExtras extends Activity {
   button("Limpiar exclusivamente la carátula temporal de prueba",WatchTrial::clean);
  }
  private void audioPanel(){
-  text("Versión 9.2 · Solo tonos sintéticos. El audio privado está bloqueado.");
+  text("Versión 9.3 · Solo tonos sintéticos. El audio privado está bloqueado.");
   text("Espera la confirmación del usuario antes de pulsar Play. Si oyes el Pixel, detén la prueba.");
   for(VoiceRoute route:VoiceRoute.values())button("Elegir "+route.label,()->voice(v->v.route(route)));
   profileView=new TextView(this);box.addView(profileView);
   button("Consultar SDP y perfiles del reloj",()->voice(WatchVoice::profiles));
   button("Comprobar ruta con silencio · 5 s",()->voice(WatchVoice::probe));
+  text("Si aparece Esperando SCO, tienes 25 segundos para elegir el reloj vinculado en Bluetooth. Vuelve aquí sin cambiar ajustes ni emparejar.");
+  button("Abrir Bluetooth durante la espera",()->voice(v->{
+   if(!v.awaitingSelection()) {
+    Toast.makeText(this,"Solo durante la espera de SCO",Toast.LENGTH_SHORT).show();
+    return;
+   }
+   try { startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)); }
+   catch(ActivityNotFoundException | SecurityException e) {
+    Toast.makeText(this,"No se pudo abrir Bluetooth",Toast.LENGTH_SHORT).show();
+   }
+  }));
   voiceView=new TextView(this);voiceView.setTextSize(17);box.addView(voiceView);
   text("Carga tonos individuales. El mando v9 reserva los controles de música durante 3 minutos desde la última tecla. Anterior elige una nota más antigua. Pulsa Play para escucharla.");
   for(int n:new int[]{5,15,30,60})button("Cargar tono Opus · "+n+" s",()->voice(v->v.demo(n)));

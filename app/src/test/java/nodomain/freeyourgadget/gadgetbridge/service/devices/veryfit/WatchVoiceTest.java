@@ -270,6 +270,96 @@ public class WatchVoiceTest {
         verify(sound).abandonAudioFocusRequest(any());
     }
 
+    @Test public void mutedSelectorWaitsForExactPortThenCompletesSilentProbe() {
+        exerciseSelector(true, false);
+    }
+
+    @Test public void mutedSelectorExpiresWithoutRequestingAnotherHeadset() {
+        exerciseSelector(false, false);
+    }
+
+    @Test public void losingBleCancelsSelectorWithoutAutomaticRecovery() {
+        exerciseSelector(false, true);
+    }
+
+    private void exerciseSelector(boolean publish, boolean disconnect) {
+        Context app = mock(Context.class);
+        AudioManager sound = mock(AudioManager.class);
+        when(app.getSystemService(AudioManager.class)).thenReturn(sound);
+        when(sound.requestAudioFocus(any(android.media.AudioFocusRequest.class)))
+                .thenReturn(AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+        when(sound.getMode()).thenReturn(AudioManager.MODE_NORMAL,AudioManager.MODE_IN_COMMUNICATION);
+        when(sound.getAvailableCommunicationDevices()).thenReturn(java.util.List.of());
+        String address = "10:11:22:33:44:55";
+        AudioDeviceInfo watch = port(7,address);
+        AudioDeviceInfo other = port(4,"10:11:22:33:44:56");
+        when(sound.setCommunicationDevice(watch)).thenReturn(true);
+        when(sound.getCommunicationDevice()).thenReturn(watch);
+        AudioTrack primer = mock(AudioTrack.class);
+        when(primer.write(any(byte[].class),eq(0),eq(32000))).thenAnswer(inv -> {
+            assertArrayEquals(new byte[32000],inv.getArgument(0));
+            return 32000;
+        });
+        when(primer.getPlaybackHeadPosition()).thenReturn(1600);
+        AudioTrack stream = mock(AudioTrack.class);
+        when(stream.setPreferredDevice(watch)).thenReturn(true);
+        when(stream.getRoutedDevice()).thenReturn(watch);
+        int[] written = {0};
+        when(stream.write(any(byte[].class),anyInt(),anyInt(),anyInt())).thenAnswer(inv -> {
+            byte[] bytes = inv.getArgument(0);
+            int from = inv.getArgument(1), length = inv.getArgument(2);
+            for (int i=from;i<from+length;i++) if(bytes[i]!=0) fail("Nonzero sample");
+            written[0] += length;
+            return length;
+        });
+        int[] played = {0};
+        when(stream.getPlaybackHeadPosition()).thenAnswer(inv -> {
+            played[0] = Math.min(written[0],played[0]+960);
+            return played[0]/2;
+        });
+        AtomicBoolean connected = new AtomicBoolean(true);
+        int[] ends = {0};
+        try (var builders = mockConstruction(AudioTrack.Builder.class,
+                withSettings().defaultAnswer(RETURNS_SELF), (builder,ctx) ->
+                        when(builder.build()).thenReturn(ctx.getCount()==1 ? primer : stream))) {
+            VoiceOutput output = VoiceOutput.silentProbe(app,connected::get,(event,stage,position) -> {
+                if(stage==VoiceOutput.Stage.ENDED) ends[0]++;
+            });
+            output.play(address);
+            assertTrue(output.awaitingSelection());
+            var order = inOrder(primer);
+            order.verify(primer).setVolume(0f);
+            order.verify(primer).play();
+            var clock = shadowOf(Looper.getMainLooper());
+            when(sound.getAvailableCommunicationDevices()).thenReturn(java.util.List.of(other));
+            clock.idleFor(6,java.util.concurrent.TimeUnit.SECONDS);
+            verify(sound,never()).setCommunicationDevice(any());
+            assertTrue(output.awaitingSelection());
+            if (disconnect) connected.set(false);
+            if (publish) when(sound.getAvailableCommunicationDevices()).thenReturn(java.util.List.of(other,watch));
+            clock.idleFor(21,java.util.concurrent.TimeUnit.SECONDS);
+            assertFalse(output.awaitingSelection());
+            assertEquals(publish,output.completed());
+            assertEquals(1,ends[0]);
+            verify(primer).release();
+            verify(sound).setMode(AudioManager.MODE_NORMAL);
+            verify(sound).abandonAudioFocusRequest(any());
+            if (publish) {
+                verify(sound).setCommunicationDevice(watch);
+                verify(stream,times(2)).setVolume(0f);
+                verify(stream,never()).setVolume(floatThat(gain -> gain != 0f));
+                verify(stream).release();
+                assertTrue(written[0]>=480000);
+            } else {
+                verify(sound,never()).setCommunicationDevice(any());
+                assertEquals(0,written[0]);
+            }
+            connected.set(true);
+            clock.idleFor(5,java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(1,ends[0]);
+        }
+    }
+
     @Test public void stopsAndFlushesOnEarpieceFallback() {
         exerciseSco(false);
     }

@@ -37,6 +37,8 @@ final class VoiceProfiles extends BroadcastReceiver implements BluetoothProfile.
             VoiceProfiles scan = new VoiceProfiles(context, address);
             active = scan;
             scan.sdp = "Vinculado=" + (scan.device.getBondState() == BluetoothDevice.BOND_BONDED);
+            try { scan.sdp += " · Caché " + describe(scan.device.getUuids()); }
+            catch (RuntimeException ignored) { /* Profile state can still be available. */ }
             new Handler(Looper.getMainLooper()).postDelayed(() -> {
                 if (active == scan) scan.close();
             }, 4000);

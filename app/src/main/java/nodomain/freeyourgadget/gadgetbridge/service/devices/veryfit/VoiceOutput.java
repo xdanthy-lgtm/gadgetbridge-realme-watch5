@@ -46,7 +46,19 @@ final class VoiceOutput {
     private String watchAddress;
     private long trackStart;
     private static final long DISCOVERY_MS = 4000;
-    private AudioTrack track;
+    private static final long SELECT_MS = 25000;
+    private AudioTrack track, primer;
+    private boolean silentProbe, primed, primerMoved;
+    private long foundAt = -1;
+
+    static VoiceOutput silentProbe(Context context, BooleanSupplier connected, Listener listener) {
+        VoiceOutput probe = new VoiceOutput(context, connected, listener, new byte[5 * VoiceNote.RATE * 2], 0, 0);
+        probe.silentProbe = true;
+        return probe;
+    }
+
+    boolean awaitingSelection() { return primer != null && target == null && !closed; }
+
     private AudioFocusRequest focus;
 
     VoiceOutput(Context context, BooleanSupplier connected, Listener listener, byte[] pcm, int position, int gain) {
@@ -171,8 +183,35 @@ final class VoiceOutput {
         } catch (RuntimeException e) { stop("Error de preparación de audio"); }
     }
 
-    // One user request. Poll only the public inventories while Android publishes
-    // communication devices. No track or SCO request until the exact port is known.
+    // Some devices expose no active HFP output until a communication stream exists.
+    // This separate static track cannot accept note bytes. It contains only zeroes.
+    private void prime(AudioAttributes attributes) {
+        byte[] zeros = new byte[32000];
+        primer = new AudioTrack.Builder().setAudioAttributes(attributes)
+                .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setSampleRate(16000).build())
+                .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(zeros.length).build();
+        if (primer.write(zeros, 0, zeros.length) != zeros.length
+                || primer.setVolume(0f) != AudioTrack.SUCCESS
+                || primer.setLoopPoints(0, 16000, 26) != AudioTrack.SUCCESS) {
+            stop("No se pudo preparar el silencio");
+            return;
+        }
+        primer.play();
+        primed = true;
+        report("Esperando SCO. Si sigue sin aparecer, abre Bluetooth y selecciona el reloj ya vinculado.");
+    }
+
+    private void releasePrimer() {
+        AudioTrack silent = primer;
+        primer = null;
+        if (silent != null) {
+            release(silent::pause);
+            release(silent::release);
+        }
+    }
+
+    // Only a silent probe may keep a muted selector open. A regular Play never does.
     private void discover(AudioAttributes attributes, boolean initial) {
         if (closed || target != null) return;
         try {
@@ -187,18 +226,25 @@ final class VoiceOutput {
             AudioDeviceInfo[] outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
             var candidates = media ? java.util.Arrays.asList(outputs) : manager.getAvailableCommunicationDevices();
             var scan = VoiceDevices.scan(route, watchAddress, candidates, outputs);
-            if (initial || scan.device() != null || elapsed >= DISCOVERY_MS)
+            boolean assist = silentProbe && !media;
+            long limit = assist ? SELECT_MS : DISCOVERY_MS;
+            if (primer != null) primerMoved |= primer.getPlaybackHeadPosition() > 0;
+            if (initial || scan.device() != null || elapsed >= limit)
                 WatchExtras.trace("v9 inventario ms=" + elapsed + " " + scan.status());
-            if (scan.device() == null) {
-                if (media || scan.ambiguous() || elapsed >= DISCOVERY_MS) {
-                    stop(scan.status());
+            if (scan.device() == null || elapsed > limit + 200) {
+                if (media || scan.ambiguous() || elapsed >= limit) {
+                    stop(scan.device() == null ? scan.status() : "Tiempo de selección agotado");
                     return;
                 }
-                if (initial) report("Esperando salida de comunicación");
+                if (initial && assist) {
+                    prime(attributes);
+                    if (closed) return;
+                } else if (initial) report("Esperando salida de comunicación");
                 handler.postDelayed(() -> discover(attributes, false), 200);
                 return;
             }
             target = scan.device();
+            foundAt = elapsed;
             trackStart = SystemClock.elapsedRealtime();
             if (route == VoiceRoute.DEVICE_FIRST) {
                 requestSco();
@@ -222,6 +268,7 @@ final class VoiceOutput {
             if (stream.tick(0, false, 0, this::write) == VoiceStream.Result.INVALID) { stop("Fallo de pista"); return; }
             report("Pista activa con silencio");
             if (route == VoiceRoute.TRACK_FIRST) requestSco();
+            releasePrimer();
             pump();
         } catch (RuntimeException e) { stop("Error de inicio de audio"); }
     }
@@ -232,6 +279,7 @@ final class VoiceOutput {
     }
 
     void volume(int value) {
+        if (silentProbe) return;
         gain = value;
         if (track != null && !closed && track.setVolume(gain / 100f) != AudioTrack.SUCCESS)
             stop("Fallo de volumen");
@@ -296,6 +344,7 @@ final class VoiceOutput {
         completed = complete;
         closed = true;
         handler.removeCallbacksAndMessages(null);
+        releasePrimer();
 
         if (track != null) {
             release(() -> track.setVolume(0));
@@ -315,6 +364,9 @@ final class VoiceOutput {
         if (focused) release(() -> manager.abandonAudioFocusRequest(focus));
         WatchExtras.trace("v9 ruta=" + route + " completado=" + complete + " consumido_ms="
                 + stream.position() / VoiceStream.BYTES_PER_MS + " " + reason + " ms=" + (SystemClock.elapsedRealtime() - started));
-        listener.changed(reason, Stage.ENDED, complete ? 0 : stream.position());
+        String details = silentProbe ? " · auxiliar=" + primed + " avance=" + primerMoved
+                + " puerto_ms=" + foundAt + " HFP12_ms=" + hfpUp + " ruta=" + routed
+                + " consumido_ms=" + stream.position() / VoiceStream.BYTES_PER_MS : "";
+        listener.changed(reason + details, Stage.ENDED, complete ? 0 : stream.position());
     }
 }

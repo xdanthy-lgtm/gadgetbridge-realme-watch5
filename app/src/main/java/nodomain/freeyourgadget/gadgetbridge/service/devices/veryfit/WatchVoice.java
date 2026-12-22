@@ -190,6 +190,10 @@ public final class WatchVoice {
     }
 
     // No note, decoder or notification is involved. A successful probe is not proof of audibility.
+    boolean awaitingSelection() {
+        return output != null && output.awaitingSelection();
+    }
+
     void probe() {
         if (output != null || decoding != null || !available()) return;
         verifiedAddress = null;
@@ -197,13 +201,13 @@ public final class WatchVoice {
         VoiceProfiles.snapshot(context, address);
         leave("Preparando comprobación de ruta");
         WatchExtras.trace("v9 prueba silenciosa 5 s");
-        output = new VoiceOutput(context, this::connected, (event, stage, position) -> {
+        output = VoiceOutput.silentProbe(context, this::connected, (event, stage, position) -> {
             if (stage == VoiceOutput.Stage.ENDED) {
                 if (output != null && output.completed() && connected()) verifiedAddress = address;
                 output = null;
             }
             status("Prueba silenciosa · " + event);
-        }, new byte[5 * VoiceNote.RATE * 2], 0, 0);
+        });
         output.play(address, route);
     }
 
