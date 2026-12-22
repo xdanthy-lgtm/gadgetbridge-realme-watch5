@@ -100,7 +100,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
     private final VeryFitProtocol protocol = new VeryFitProtocol();
     private final VeryFitHealthSync healthSync = new VeryFitHealthSync(this);
     private final WatchTrial trial=new WatchTrial(this);
-    final WatchExpand expand = new WatchExpand(this);
+    final WatchExpand expand = new WatchExpand(this, trial);
     private final VeryFitWatchfaces watchfaces = new VeryFitWatchfaces();
     private final VeryFitFileUpload fileUpload = new VeryFitFileUpload(this);
     private final VeryFitAppIcons appIcons = new VeryFitAppIcons(this);
