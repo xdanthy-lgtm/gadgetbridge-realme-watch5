@@ -1,4 +1,6 @@
-# Watch 5 · v8 experimental
+# Watch 5 · v8.1 experimental
+
+[Respuesta rápida → Ampliar · Guía de prueba para Isabel](PRUEBA-v8.1.md)
 
 [Audio v8 · Compilación, diagnóstico y pruebas sintéticas para Isabel](PRUEBA-v8.md)
 
@@ -8,6 +10,6 @@ La carpeta tests contiene comprobaciones locales y generadores de tarjetas sint�
 
 [Guía de compilación, prueba y diagnóstico de la v7.1](PRUEBA-v7.1.md)
 
-La ampliación privada permanece bloqueada. En «Watch 5 · WhatsApp», el aviso Paisaje tiene una acción local en el teléfono y permite probar una activación opcional desde el reloj. No uses las respuestas rápidas para ampliar. Una respuesta a una conversación real puede enviar un mensaje. La recuperación de una prueba interrumpida requiere que Gadgetbridge vuelva a conectarse al reloj.
+En la v8.1, la ampliación de fotos está desactivada hasta confirmar el ensayo sintético. Elige «Configurar Ampliar y probar con paisaje» en Watch 5 · WhatsApp. Encontrar teléfono conserva su función habitual. Las guías anteriores corresponden a sus respectivas versiones.
 
 Esta instantánea no contiene el historial Git, claves, SDK ni configuración local. Gradle utiliza metadatos Git para la versión. Revisar .gitmodules antes de configurar las dependencias externas. Dos literales del controlador Withings Steel HR se dejaron vacíos por precaución. Verificar ese controlador por separado antes de usarlo.

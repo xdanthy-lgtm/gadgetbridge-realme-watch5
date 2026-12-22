@@ -127,21 +127,8 @@ public final class WatchVoice {
 
     void received(VoiceNote note) {
         if (!connected()) return;
-        boolean offer = host.findPhoneEnabled() && WatchExtras.prefs(context).getBoolean("voiceFind", false)
-                && !context.getSystemService(AudioManager.class).isMusicActive();
-        if (!queue.add(note, now(), offer)) return;
-        boolean invited = queue.invited(now());
-        if (!host.voiceNotice(note.label(), invited)) {
-            queue.cancelInvite();
-            status("Nota guardada · sin aviso en el reloj");
-            return;
-        }
-        status(invited ? "Buscar teléfono · una vez en 60 s" : "Nota guardada");
-        int token = epoch;
-        if (invited) main.postDelayed(() -> {
-            if (token == epoch && connected() && !queue.invited(now()) && !queue.active(now()))
-                status("Invitación finalizada");
-        }, 60000);
+        if (!queue.add(note, now(), false)) return;
+        status(host.voiceNotice(note.label(), false) ? "Nota guardada" : "Nota guardada · sin aviso en el reloj");
     }
 
     private void status(String text) {

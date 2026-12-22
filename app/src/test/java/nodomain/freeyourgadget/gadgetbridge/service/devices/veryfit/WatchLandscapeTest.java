@@ -224,6 +224,107 @@ public class WatchLandscapeTest {
         verify(support, never()).evaluateGBDeviceEvent(any());
     }
 
+    @Test public void exactSyntheticPickRunsEncoderAndNeverDispatchesAnAndroidReply() {
+        DevicePrefs prefs = mock(DevicePrefs.class);
+        when(support.getDevicePrefs()).thenReturn(prefs);
+        when(prefs.getPreferences()).thenReturn(context.getSharedPreferences("test81", 0));
+        when(support.writeExpandReplies(anyList())).thenReturn(true);
+        WatchExpand local = new WatchExpand(support, trial, Runnable::run);
+        when(support.interceptExpand(anyInt(), anyInt(), any(), anyInt())).thenAnswer(inv ->
+                local.intercept(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2)));
+        assertTrue(local.sync(java.util.List.of(), true));
+        VeryFitCannedReplies replies = new VeryFitCannedReplies(support);
+        android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(156, 180,
+                android.graphics.Bitmap.Config.ARGB_8888);
+        NotificationSpec fixture = new NotificationSpec(91);
+        int wire = local.register(fixture, bitmap, true);
+        assertTrue(wire < 0);
+        replies.onPick(pick(wire, 2));
+        main.idle();
+        verify(support, never()).queryWatchfaces();
+        replies.onPick(pick(wire, 1));
+        main.idle();
+        verify(support).queryWatchfaces();
+        list(ORIGINAL, 0);
+        trial.result(new byte[]{0, 1});
+        list(ORIGINAL, 0);
+        verify(support).trialSend(any(), anyInt());
+        assertTrue(trial.bytes > 100);
+        assertFalse(local.intercept(91, 2, pick(91, 2)));
+        assertTrue(local.intercept(wire, 1, pick(wire, 1)));
+        verify(support, never()).evaluateGBDeviceEvent(any());
+        verify(support).sendReplyOutcome(eq(true), any());
+    }
+
+    @Test public void quickPhotoRestoresAfterFifteenSecondsAndOnlyConfirmsAfterCleanup() throws Exception {
+        WatchExtras.prefs(context).edit().putInt("seconds7", 30).commit();
+        java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
+        try (var input = context.getAssets().open("watch5/demo.iwf")) {
+            trial.expand(new PhotoFace(input.readAllBytes()), () -> true, () -> done.set(true));
+        }
+        display();
+        main.idleFor(14999, TimeUnit.MILLISECONDS);
+        assertTrue(trial.viewing());
+        main.idleFor(1, TimeUnit.MILLISECONDS);
+        list(COPY, trial.bytes);
+        verify(support, times(2)).trialSelect();
+        verify(support, never()).trialDelete();
+        trial.result(new byte[]{0, 1});
+        list(ORIGINAL, trial.bytes);
+        verify(support).trialDelete();
+        assertFalse(done.get());
+        trial.result(new byte[]{0, 2});
+        list(ORIGINAL, 0);
+        assertTrue(done.get());
+        assertFalse(WatchExtras.prefs(context).contains(trial.key));
+        verify(support, never()).evaluateGBDeviceEvent(any());
+    }
+
+    @Test public void revokingPhotoWhileCheckingInventoryPreventsUpload() throws Exception {
+        java.util.concurrent.atomic.AtomicBoolean allowed = new java.util.concurrent.atomic.AtomicBoolean(true);
+        try (var input = context.getAssets().open("watch5/demo.iwf")) {
+            trial.expand(new PhotoFace(input.readAllBytes()), allowed::get, () -> fail("Unexpected success"));
+        }
+        list(ORIGINAL, 0);
+        allowed.set(false);
+        trial.result(new byte[]{0, 1});
+        list(ORIGINAL, 0);
+        verify(support, never()).trialSend(any(), anyInt());
+        verify(support, never()).trialDelete();
+        assertFalse(trial.busy());
+    }
+
+    @Test public void pinnedSlotNeverDispatchesEvenForLiveChatOrAfterChangingPreferences() {
+        DevicePrefs prefs = mock(DevicePrefs.class);
+        when(support.getDevicePrefs()).thenReturn(prefs);
+        when(prefs.getPreferences()).thenReturn(context.getSharedPreferences("watch81", 0));
+        when(prefs.getString("canned_reply_1", null)).thenReturn("OK");
+        when(support.writeExpandReplies(anyList())).thenReturn(true);
+        WatchExpand local = new WatchExpand(support, trial);
+        when(support.interceptExpand(anyInt(), anyInt(), any(), anyInt())).thenAnswer(inv ->
+                local.intercept(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2)));
+        assertTrue(local.sync(java.util.List.of("OK"), true));
+        verify(support).writeExpandReplies(java.util.List.of("OK", "Ampliar"));
+        VeryFitCannedReplies replies = new VeryFitCannedReplies(support);
+        NotificationSpec chat = new NotificationSpec(77);
+        chat.setSourceAppId("com.whatsapp");
+        ArrayList<NotificationSpec.Action> actions = new ArrayList<>();
+        actions.add(new NotificationSpec.Action(NotificationSpec.Action.TYPE_CUSTOM_REPLY, 99L, "Reply"));
+        chat.setAttachedActions(actions);
+        replies.remember(chat);
+        replies.onPick(pick(77, 2));
+        replies.onPick(pick(0, 2));
+        replies.onPick(pick(-50, 2));
+        local.disable();
+        when(prefs.getString("canned_reply_2", null)).thenReturn("Changed");
+        replies.onPick(pick(77, 2));
+        replies.onPick(pick(77, 1));
+        local.reset();
+        replies.onPick(pick(77, 2));
+        verify(support, never()).evaluateGBDeviceEvent(any());
+        verify(support, never()).trialSend(any(), anyInt());
+    }
+
     @Test public void optInFindIsSingleUseAndExpires() {
         WatchLandscape gate = new WatchLandscape();
         assertEquals(WatchLandscape.Find.NORMAL, gate.find(FIND, 10));

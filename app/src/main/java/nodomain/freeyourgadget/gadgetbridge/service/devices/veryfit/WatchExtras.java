@@ -33,18 +33,15 @@ public final class WatchExtras extends Activity {
   });
  }
  private void confirmLandscape(boolean notification) {
-  boolean offerWatch=notification && WatchTrial.canUseFindPhone();
   String message=notification
     ? "Se enviará un aviso sintético. Mira el reloj antes de tocar Ampliar en el aviso del Pixel."
     : "Mira el reloj antes de iniciar la transferencia.";
   message+="\n\nEl paisaje de 390 × 450 se mostrará durante 20 segundos. Mantén Bluetooth conectado para restaurar la carátula anterior y retirar la copia de prueba.";
-  if(offerWatch)message+="\n\nSi eliges «También desde el reloj», la primera pulsación en Buscar teléfono durante 60 segundos ampliará el paisaje sin hacer sonar el móvil. Cierra el aviso para cancelar.";
   android.app.AlertDialog.Builder dialog=new android.app.AlertDialog.Builder(this)
     .setTitle("Paisaje de prueba").setMessage(message).setNegativeButton("Cancelar",null)
     .setPositiveButton(notification?"Aviso en el Pixel":"Iniciar transferencia",(d,which)->{
      if(notification)WatchDemo.landscape(this,false);else WatchTrial.start(false);
     });
-  if(offerWatch)dialog.setNeutralButton("También desde el reloj",(d,which)->WatchDemo.landscape(this,true));
   dialog.show();
  }
  static Runnable after;
@@ -92,20 +89,36 @@ public final class WatchExtras extends Activity {
   WatchVoice target=WatchVoice.device();
   if(target!=null)action.accept(target);
  }
+ private void expansion(java.util.function.Consumer<WatchExpand> action) {
+  VeryFitSupport support=WatchTrial.currentSupport();
+  if(support==null || !support.getDevice().isInitialized()){
+   trialStatus("Conecta el Watch 5 primero.");
+   return;
+  }
+  action.accept(support.expand);
+ }
+ private void photoPanel(){
+  text("Versión 8.1 · Respuesta rápida → Ampliar");
+  text("Prueba primero con el paisaje. Si el reloj muestra Ampliar, púlsalo en ese aviso. La carátula anterior se restaurará tras 15 segundos. Mantén Bluetooth conectado.");
+  trialView=new TextView(this);trialView.setTextSize(16);trialView.setText(trialInfo);box.addView(trialView);
+  button("Configurar Ampliar y probar con paisaje",()->new android.app.AlertDialog.Builder(this)
+    .setTitle("Reservar una respuesta local")
+    .setMessage("Se enviará la lista global configurada en Gadgetbridge con Ampliar en una posición libre. Puede aparecer en otros avisos. La posición quedará protegida contra envíos. En fotos ampliables se bloquean todas las respuestas al chat. No pulses otras respuestas durante la prueba.")
+    .setNegativeButton("Cancelar",null).setPositiveButton("Preparar prueba",(d,i)->expansion(WatchExpand::demo)).show());
+  button("Confirmar paisaje y activar fotos de WhatsApp",()->new android.app.AlertDialog.Builder(this)
+    .setTitle("¿Viste el paisaje y volvió la carátula anterior?")
+    .setMessage("Se permitirá ampliar nuevas fotos con miniatura durante dos minutos por aviso. Si se corta Bluetooth, la imagen puede seguir visible hasta reconectar. Usa esta opción solo después de verificar la prueba.")
+    .setNegativeButton("Cancelar",null).setPositiveButton("Sí, activar",(d,i)->expansion(WatchExpand::enable)).show());
+  button("Desactivar ampliación de fotos",()->expansion(WatchExpand::disable));
+  button("Restaurar carátula original",WatchTrial::restore);
+  button("Limpiar exclusivamente la carátula temporal de prueba",WatchTrial::clean);
+ }
  private void audioPanel(){
   text("Versión 8 · Audio experimental · Sin reproducción automática");
   profileView=new TextView(this);box.addView(profileView);
   button("Consultar SDP y perfiles del reloj",()->voice(WatchVoice::profiles));
   voiceView=new TextView(this);voiceView.setTextSize(17);box.addView(voiceView);
-  text("Carga tonos individuales. Buscar teléfono puede iniciar la última nota durante 60 s si ya está habilitado en el reloj. El mando v8 reserva los controles de música durante 3 minutos desde la última tecla. Anterior elige una nota más antigua. Pulsa Play para escucharla.");
-  CheckBox find=new CheckBox(this);
-  find.setText("Ofrecer Buscar teléfono una vez por nota");
-  find.setChecked(prefs(this).getBoolean("voiceFind",false));
-  find.setOnCheckedChangeListener((b,on)->{
-   prefs(this).edit().putBoolean("voiceFind",on).apply();
-   if(!on)WatchVoice.cancelFind();
-  });
-  box.addView(find);
+  text("Carga tonos individuales. El mando v8 reserva los controles de música durante 3 minutos desde la última tecla. Anterior elige una nota más antigua. Pulsa Play para escucharla.");
   for(int n:new int[]{5,15,30,60})button("Cargar tono Opus · "+n+" s",()->voice(v->v.demo(n)));
   button("Activar mando de audio v8",()->voice(WatchVoice::arm));
   button("Play o reanudar en el reloj",()->voice(v->v.command(1,0)));
@@ -132,6 +145,7 @@ public final class WatchExtras extends Activity {
   state=new TextView(this);state.setTextSize(18);box.addView(state);
   button("Diagnóstico técnico durante 20 minutos",()->{deadline=SystemClock.elapsedRealtime()+1200000;trace("start");Sound.show("Diagnóstico activo");});
   button("Finalizar diagnóstico",()->{deadline=0;Sound.show("Diagnóstico detenido");});
+  photoPanel();
   audioPanel();
   text("Versión 7.1 · Fotos, stickers y respuestas");
   text(prefs(this).getString("lastFaceInventory","Para consultar el espacio de esferas, abre el gestor de aplicaciones del reloj."));
@@ -145,16 +159,9 @@ public final class WatchExtras extends Activity {
   option("fillPhoto","Acercar al centro y llenar el icono. Se recortan los bordes de imágenes rectangulares.");
   text("La miniatura usa 60 × 60 píxeles. Se eliminan los márgenes transparentes. Desmarca el acercamiento para mantener la foto completa.");
   text("Registro del reloj · "+prefs(this).getInt("registry7",0)+" recursos. Se omiten identificadores ocupados o que puedan seguir en el historial.");
-  text("Vista ampliada · La ampliación de imágenes privadas está bloqueada. Sin Bluetooth el paisaje puede quedar en pantalla hasta la reconexión. Los controles de abajo solo afectan a las pruebas locales.");
-  for(String label:new String[]{"Ampliar fotografías privadas","Ampliar stickers privados"}){
-   CheckBox locked=new CheckBox(this);locked.setEnabled(false);locked.setText(label);box.addView(locked);
-  }
-  text("Paisaje sintético · 390 × 450 · 20 segundos. No uses respuestas rápidas para ampliar.");
+  text("Pruebas anteriores · Paisaje sintético de 390 × 450 durante 20 segundos. La acción de estas pruebas está en el Pixel.");
   button("Probar imagen a pantalla completa",()->confirmLandscape(false));
   button("Probar notificación multimedia con opción Ampliar",()->confirmLandscape(true));
-  button("Restaurar carátula original",WatchTrial::restore);
-  button("Limpiar exclusivamente la carátula temporal de prueba",WatchTrial::clean);
-  trialView=new TextView(this);trialView.setTextSize(16);trialView.setText(trialInfo);box.addView(trialView);
   text("Duración de las otras cuatro tarjetas de prueba");
   RadioGroup times=new RadioGroup(this);
   for(int n:new int[]{5,10,15,20,30}){

@@ -181,7 +181,7 @@ public class WatchVoiceTest {
             when(host.voiceNotice(anyString(), anyBoolean())).thenReturn(true);
             v.received(note(15));
             v.received(note(15));
-            verify(host, times(1)).voiceNotice("Tono · 0:15", true);
+            verify(host, times(1)).voiceNotice("Tono · 0:15", false);
             assertFalse(WatchVoice.media(host, 1, 0));
             v.arm();
             assertFalse(WatchVoice.find(host, START));

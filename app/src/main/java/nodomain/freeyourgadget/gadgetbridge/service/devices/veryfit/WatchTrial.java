@@ -6,14 +6,41 @@ import android.content.SharedPreferences;
 import java.util.*;
 import java.io.*;
 import nodomain.freeyourgadget.gadgetbridge.devices.veryfit.VeryFitConstants;
-import nodomain.freeyourgadget.gadgetbridge.devices.veryfit.VeryFitPacker;
+import java.util.function.BooleanSupplier;
 
-/** Only the embedded test card, on the verified original inventory. No external filenames. */
+/** One guarded temporary face, always on the verified original inventory. No external filenames. */
 final class WatchTrial {
     private final WatchLandscape landscape = new WatchLandscape();
     private enum Mode { AUTO, RESTORE_ONLY, CLEAN_ONLY }
     private Mode mode = Mode.AUTO;
+    private PhotoFace prepared;
+    private BooleanSupplier allowed;
+    private Runnable restored;
     private boolean displayed;
+
+    static VeryFitSupport currentSupport() {
+        WatchTrial trial = current.get();
+        return trial == null ? null : trial.support;
+    }
+
+    void expand(PhotoFace face, BooleanSupplier allowed, Runnable restored) {
+        if (current.get() != this || busy() || prefs().contains(key) || !allowed.getAsBoolean()) {
+            WatchExtras.trialStatus("Reloj ocupado o restauración pendiente.");
+            return;
+        }
+        this.prepared = face;
+        this.allowed = allowed;
+        this.restored = restored;
+        state = State.WAITING;
+        waitForChannel(24);
+    }
+
+    private void releaseImage() {
+        prepared = null;
+        allowed = null;
+        restored = null;
+    }
+
     private boolean removed;
     String original;
     int card=-1,freeBefore,bytes;
@@ -130,6 +157,7 @@ final class WatchTrial {
         if(prefs().contains(key))h.postDelayed(()->begin(true, Mode.AUTO),6000);
     }
     void reset(){
+        releaseImage();
         landscape.reset();
         h.removeCallbacksAndMessages(null);
         if(current.get()==this){
@@ -143,6 +171,7 @@ final class WatchTrial {
     boolean busy(){return state!=State.IDLE;}
     void log(String label){WatchExtras.trace("trial "+label);}
     void finish(String result, String message){
+        releaseImage();
         h.removeCallbacksAndMessages(null);
         state=State.IDLE;
         log(result);
@@ -156,6 +185,7 @@ final class WatchTrial {
         WatchExtras.diagnostics();
         if(busy())return;
         if(!support.trialReady()){
+            releaseImage();
             if(recover && requested==Mode.AUTO && prefs().contains(key))h.postDelayed(()->begin(true, Mode.AUTO),5000);
             WatchExtras.trialStatus("Reloj ocupado o sin conexión. Espera y vuelve a intentarlo.");
             log("busy");return;
@@ -181,7 +211,7 @@ final class WatchTrial {
     }
     void poll(){
         if(!busy()||state==State.SHOWING)return;
-        if(!support.getDevice().isInitialized() || ++polls>12){stop("stopped pending="+prefs().contains(key));return;}
+        if(!support.getDevice().isInitialized() || ++polls>(state==State.SENDING && allowed!=null ? 72 : 12)){stop("stopped pending="+prefs().contains(key));return;}
         if(state!=State.SENDING)support.queryWatchfaces();
         h.postDelayed(this::poll,2500);
     }
@@ -238,18 +268,28 @@ final class WatchTrial {
                 break;
             case CHECK:
                 if(added||!original.equals(active)||!support.trialReady()){stop("preflight stopped");return;}
-                String file=card<0?"demo":"card"+(2*card+(prefs().getBoolean("crop7",false)?1:0));
-                try(InputStream in=support.getContext().getAssets().open("watch5/"+file+".iwf")){
-                    byte[] raw=in.readNBytes(65536);
-                    byte[] packed=VeryFitPacker.pack(raw);
-                    bytes=raw.length;
-                    if(bytes<100 || bytes>=65536 || !Arrays.equals(raw,VeryFitPacker.unpack(packed)) ||
-                       freeBefore<bytes || !support.trialRoom(raw.length)){stop("invalid card or no space");return;}
+                try {
+                    PhotoFace face = prepared;
+                    if (face == null) {
+                        String file=card<0?"demo":"card"+(2*card+(prefs().getBoolean("crop7",false)?1:0));
+                        try(InputStream in=support.getContext().getAssets().open("watch5/"+file+".iwf")){
+                            byte[] raw=in.readNBytes(65536);
+                            if(raw.length>=65536){stop("invalid card");return;}
+                            face = new PhotoFace(raw);
+                        }
+                    } else if (allowed == null || !allowed.getAsBoolean()) {
+                        stop("permission expired");
+                        return;
+                    }
+                    bytes = face.size;
+                    if(freeBefore<bytes || !support.trialRoom(bytes)){stop("invalid card or no space");return;}
                     if(!prefs().edit().remove(key+"Record").putString(key,"started").putInt(key+"Bytes",bytes).putInt(key+"Free",freeBefore).putString(key+"Original",original).commit()){stop("journal failed");return;}
                     state=State.SENDING;
+                    polls=0;
+                    prepared=null;
                     log("upload bytes="+bytes);
-                    WatchExtras.trialStatus("Transfiriendo el recurso sintético. Mira el reloj.");
-                    support.trialSend(packed,raw.length);
+                    WatchExtras.trialStatus("Transfiriendo la carátula temporal. Mira el reloj.");
+                    support.trialSend(face.packed,bytes);
                 }catch(Exception e){stop("failed");}
                 break;
             case DISPLAY:
@@ -260,7 +300,7 @@ final class WatchTrial {
                 state=State.SHOWING;
                 displayed=true;
                 h.removeCallbacksAndMessages(null);
-                int sec=card<0 ? 20 : prefs().getInt("seconds7",15);
+                int sec=allowed!=null ? 15 : card<0 ? 20 : prefs().getInt("seconds7",15);
                 if(sec!=5&&sec!=10&&sec!=15&&sec!=20&&sec!=30)sec=15;
                 log("showing "+sec+"s");
                 WatchExtras.trialStatus("El reloj indica carátula temporal activa durante "+sec+" s. Comprueba la imagen.");
@@ -308,15 +348,17 @@ final class WatchTrial {
         }
         state=State.REMOVING;
         removed=true;
-        WatchExtras.trialStatus("Original activa. Retirando solo la copia de prueba verificada…");
+        WatchExtras.trialStatus("Original activa. Retirando solo la copia temporal verificada…");
         support.trialDelete();
     }
     private void complete(int free){
         if(!prefs().edit().remove(key).remove(key+"Record").remove(key+"Original")
                 .remove(key+"Free").remove(key+"Bytes").commit()){stop("journal not cleared");return;}
+        Runnable confirmed = displayed && removed ? restored : null;
         String check=displayed ? "Pendiente de confirmación visual." : "Visualización sin confirmar.";
         finish("verified original restored and copy absent free="+free+" displayed="+displayed+" deleteRequested="+removed,
                 "Original activa. Copia ausente. Espacio libre verificado: "+free+" bytes. "+check);
+        if(confirmed!=null)confirmed.run();
     }
     private static String record(byte[] p,int n){
         for(int i=0;i<n;i++)if(COPY.equals(name(p,73+i*40)))

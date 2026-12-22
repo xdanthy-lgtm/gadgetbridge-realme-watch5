@@ -100,6 +100,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
     private final VeryFitProtocol protocol = new VeryFitProtocol();
     private final VeryFitHealthSync healthSync = new VeryFitHealthSync(this);
     private final WatchTrial trial=new WatchTrial(this);
+    final WatchExpand expand = new WatchExpand(this);
     private final VeryFitWatchfaces watchfaces = new VeryFitWatchfaces();
     private final VeryFitFileUpload fileUpload = new VeryFitFileUpload(this);
     private final VeryFitAppIcons appIcons = new VeryFitAppIcons(this);
@@ -145,6 +146,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
             GB.updateTransferNotification(null, "", false, 100, getContext());
         }
         WatchVoice.detach(this);
+        expand.reset();
         trial.reset();
         if (watch5()) cannedReplies.reset();
         fileUpload.reset();
@@ -449,6 +451,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         setInitialized();
         if (watch5()) {
             trial.connected();
+            if (android.os.Build.VERSION.SDK_INT >= 33) expand.connectedNow();
             WatchVoice.attach(this);
             WatchExtras.trace("connected canned configured=" + VeryFitCannedReplies.fromPrefs(getDevicePrefs()).size()
                     + " limit=" + VeryFitConstants.REPLY_SLOTS + " framed="
@@ -600,11 +603,6 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         GBDeviceEventFindPhone e=new GBDeviceEventFindPhone();e.event=GBDeviceEventFindPhone.Event.STOP;evaluateGBDeviceEvent(e);
     };
     private void handleFindPhone(final byte[] payload) {
-        if (watch5() && trial.handleFind(payload)) {
-            WatchVoice.cancelFind();
-            return;
-        }
-        if (watch5() && WatchVoice.find(this, payload)) return;
         android.util.Log.i("W5Check","find");
         final boolean stop = payload.length > 0 && payload[0] == VeryFitConstants.LINK_FIND_PHONE_STOP;
         final GBDeviceEventFindPhone event = new GBDeviceEventFindPhone();
@@ -1329,13 +1327,24 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
     }
 
     private void finishPhoto(int ticket, NotificationSpec spec,int slot) {
+        finishPhoto(ticket, spec, slot, null);
+    }
+
+    private void finishPhoto(int ticket, NotificationSpec spec, int slot, android.graphics.Bitmap confirmed) {
         if(ticket!=operation || !busyPhoto)return;
         operation++;
         if(getDevice().isInitialized()){
             if("com.whatsapp".equals(spec.getSourceAppId()))
                 WatchExtras.mediaStatus(WatchSlots.reserved(slot)?"Reloj · transferencia de miniatura confirmada":
                     "Reloj · se mantiene el logotipo, sin transferencia confirmada");
-            deliver(spec,slot);
+            boolean demo = "watch5_expand_demo".equals(spec.getChannelId())
+                    && getContext().getPackageName().equals(spec.getSourceAppId());
+            int wire = expand.register(spec, confirmed, demo);
+            if (wire != 0) {
+                deliver(spec, slot, wire);
+            } else if (demo) {
+                WatchExtras.trialStatus("No se confirmó la miniatura de prueba. No hay una acción local disponible.");
+            } else deliver(spec,slot);
         }
         busyPhoto=false;
         waHandler.post(this::drainPhotos);
@@ -1372,7 +1381,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
             Integer same=confirmedIcons.get(bitmap);
             if(same!=null && readyPhotoRegistry.contains(same)){
                 WatchExtras.trace("reused identical pixels");
-                finishPhoto(ticket,spec,same);return;
+                finishPhoto(ticket,spec,same,bitmap);return;
             }
             String name=reservePhoto(fixture);
             if(name==null){WatchExtras.trace("image no-slot");finishPhoto(ticket,spec,fallback);return;}
@@ -1403,8 +1412,35 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
             }
             WatchExtras.trace("confirmed slot="+chosen+" present="+seen);
             if(seen)confirmedIcons.put(bitmap,chosen);
-            finishPhoto(ticket,spec,seen?chosen:fallback);
+            finishPhoto(ticket,spec,seen?chosen:fallback,seen?bitmap:null);
         },900);
+    }
+
+    void expandDemo() {
+        if (!trialReady() || trial.busy() || !photoQueue.isEmpty()) {
+            WatchExtras.trialStatus("Reloj ocupado. Repite la prueba cuando esté libre.");
+            return;
+        }
+        try (java.io.InputStream in = getContext().getAssets().open("watch5/demo.png")) {
+            android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(in);
+            if (bitmap == null) throw new IOException();
+            NotificationSpec demo = new NotificationSpec();
+            demo.setSourceAppId(getContext().getPackageName());
+            demo.setChannelId("watch5_expand_demo");
+            demo.setSourceName("Watch 5");
+            demo.setTitle("Paisaje 8.1");
+            demo.setBody("Prueba local · 15 s");
+            photoQueue.addLast(() -> photo(demo, 9, appId(getContext().getPackageName()), WatchMedia.demo(bitmap)));
+            drainPhotos();
+        } catch (IOException e) {
+            WatchExtras.trialStatus("No se pudo cargar el paisaje.");
+        }
+    }
+
+    @Override
+    public void onDeleteNotification(int id) {
+        expand.forget(id);
+        super.onDeleteNotification(id);
     }
 
     @Override
@@ -1438,9 +1474,15 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         });
     }
 
-    private void deliver(final NotificationSpec notificationSpec,final int appId) {
+    private void deliver(final NotificationSpec notificationSpec, final int appId) {
+        deliver(notificationSpec, appId, 0);
+    }
+
+    private void deliver(final NotificationSpec notificationSpec, final int appId, final int localId) {
         final boolean landscape = watch5() && WatchLandscape.CHANNEL.equals(notificationSpec.getChannelId());
         if (landscape && !getContext().getPackageName().equals(notificationSpec.getSourceAppId())) return;
+        final int wireId = localId != 0 ? localId : landscape ?
+                WatchLandscape.wireId(notificationSpec.getId()) : notificationSpec.getId();
         final String source = StringUtils.getFirstOf(notificationSpec.getSourceName(),
                 notificationSpec.getType()!=null?notificationSpec.getType().name():"");
         boolean simple=watch5() && WatchExtras.prefs(getContext()).getBoolean("plainHearts",false);
@@ -1464,10 +1506,10 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
             if(p.getBoolean("pages",false) && !body.isEmpty() && notificationSpec.getKey()!=null){
                 if(body.codePointCount(0,body.length())>160 && nextPage>now+12000){android.util.Log.i("W5Check","queue full");return;}
 
-                cannedReplies.remember(notificationSpec);
+                if (localId == 0) cannedReplies.remember(notificationSpec);
                 if(body.codePointCount(0,body.length())<=160){
                     sendFramed("veryfit notification",VeryFitConstants.FRAMED_NOTIFICATION,
-                        VeryFitProtocol.notification(notificationSpec.getId(),appId,"WhatsApp",title,body));
+                        VeryFitProtocol.notification(wireId,appId,"WhatsApp",title,body));
                     return;
                 }
                 final java.util.ArrayList<String> pages=new java.util.ArrayList<>();
@@ -1483,15 +1525,14 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
                     nextPage=Math.max(now,nextPage);
                     waHandler.postAtTime(()->{
                         if(getDevice().isInitialized())
-                            sendFramed("WhatsApp",VeryFitConstants.FRAMED_NOTIFICATION,VeryFitProtocol.notification(notificationSpec.getId(),appId,source,heading,part));
+                            sendFramed("WhatsApp",VeryFitConstants.FRAMED_NOTIFICATION,VeryFitProtocol.notification(wireId,appId,source,heading,part));
                     },nextPage);
                     nextPage+=850;
                 }
                 return;
             }
         }
-        final int wireId = landscape ? WatchLandscape.wireId(notificationSpec.getId()) : notificationSpec.getId();
-        cannedReplies.remember(notificationSpec);
+        if (localId == 0) cannedReplies.remember(notificationSpec);
         send("veryfit notification", protocol.framed(VeryFitConstants.FRAMED_NOTIFICATION,
                 VeryFitProtocol.notification(wireId, appId, source, title, body)));
     }
@@ -1511,6 +1552,14 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
             return;
         }
         final List<String> replies = new java.util.ArrayList<>(Arrays.asList(cannedMessagesSpec.getCannedMessages()));
+        if (watch5() && expand.reserved()) {
+            expand.sync(replies, false);
+            return;
+        }
+        if (watch5() && replies.stream().anyMatch(WatchLandscape::reservedLabel)) {
+            WatchExtras.trialStatus("Configura Ampliar desde Watch 5 · WhatsApp para proteger su posición.");
+            return;
+        }
         if(watch5()){
             boolean plain=WatchExtras.prefs(getContext()).getBoolean("plainHearts",false);
             for(int i=0;i<replies.size();i++)replies.set(i,WatchSlots.display(replies.get(i),plain));
@@ -1520,6 +1569,30 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         LOG.info("Sending {} canned replies", count);
         send("veryfit canned replies", protocol.framed(VeryFitConstants.FRAMED_CANNED_REPLIES,
                 VeryFitProtocol.cannedReplies(VeryFitConstants.REPLIES_FOR_MESSAGES, replies.subList(0, count))));
+    }
+
+    boolean interceptExpand(int id, int slot, byte[] pick, int length) {
+        if (length != VeryFitConstants.LINK_REPLY_LEN && expand.reserved()) {
+            WatchExtras.trace("expand ignored length=" + length);
+            return true;
+        }
+        return expand.intercept(id, slot, pick);
+    }
+
+    boolean writeExpandReplies(List<String> values) {
+        if (!getCapabilities().supports(VeryFitFeature.FRAMED_PROTOCOL)) return false;
+        boolean plain = WatchExtras.prefs(getContext()).getBoolean("plainHearts",false);
+        List<String> replies = new ArrayList<>();
+        for (String value : values) replies.add(WatchSlots.display(value, plain));
+        try {
+            TransactionBuilder builder = performInitialized("watch5 local replies");
+            write(builder, protocol.framed(VeryFitConstants.FRAMED_CANNED_REPLIES,
+                    VeryFitProtocol.cannedReplies(VeryFitConstants.REPLIES_FOR_MESSAGES, replies)));
+            builder.queue();
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     void sendReplyOutcome(final boolean sent, final byte[] pick) {
@@ -1623,7 +1696,10 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
 
     @Override
     public void onConnectionStateChange(android.bluetooth.BluetoothGatt gatt, int status, int newState) {
-        if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) WatchVoice.detach(this);
+        if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) {
+            expand.reset();
+            WatchVoice.detach(this);
+        }
         super.onConnectionStateChange(gatt, status, newState);
     }
 
@@ -1632,6 +1708,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         session++;
         operation++;
         WatchVoice.detach(this);
+        expand.reset();
         trial.reset();
         cannedReplies.reset();
         waHandler.removeCallbacksAndMessages(null);

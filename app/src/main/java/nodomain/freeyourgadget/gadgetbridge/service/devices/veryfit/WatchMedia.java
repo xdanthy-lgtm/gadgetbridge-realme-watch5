@@ -20,6 +20,8 @@ public final class WatchMedia {
     private final boolean local;
     private WatchMedia(Object input,boolean local) { this.input = input; this.local=local; }
 
+    static WatchMedia demo(Bitmap bitmap) { return new WatchMedia(bitmap, true); }
+
     private static Object attachment(Notification n) {
         if (Build.VERSION.SDK_INT < 31 || n.extras == null ||
                 (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0 || n.visibility == Notification.VISIBILITY_SECRET)
@@ -143,7 +145,7 @@ public final class WatchMedia {
         }
         if(obj instanceof Bitmap b) {
             if(b.isRecycled())return null;
-            float k=Math.min(1f,256f/Math.max(b.getWidth(),b.getHeight()));
+            float k=Math.min(1f,450f/Math.max(b.getWidth(),b.getHeight()));
             Bitmap scaled=Bitmap.createScaledBitmap(b,Math.max(1,Math.round(b.getWidth()*k)),
                     Math.max(1,Math.round(b.getHeight()*k)),true);
             return scaled.getConfig()==Bitmap.Config.HARDWARE ? scaled.copy(Bitmap.Config.ARGB_8888,false) : scaled;
@@ -166,7 +168,7 @@ public final class WatchMedia {
                     " jpeg="+("image/jpeg".equals(mime))+" animated="+info.isAnimated());
             int w=info.getSize().getWidth(), h=info.getSize().getHeight();
             if(w<1 || h<1 || (long)w*h>64000000L)throw new IllegalArgumentException();
-            float k=Math.min(1f,256f/Math.max(w,h));
+            float k=Math.min(1f,450f/Math.max(w,h));
             decoder.setTargetSize(Math.max(1,Math.round(w*k)),Math.max(1,Math.round(h*k)));
             decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
         });

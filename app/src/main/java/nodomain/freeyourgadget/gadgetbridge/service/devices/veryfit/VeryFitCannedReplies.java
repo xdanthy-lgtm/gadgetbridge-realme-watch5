@@ -114,6 +114,8 @@ class VeryFitCannedReplies {
 
         final int id = (pick[2] & 0xff) | ((pick[3] & 0xff) << 8) | ((pick[4] & 0xff) << 16) | ((pick[5] & 0xff) << 24);
         final int slot = pick[6] & 0xff;
+        // Intercept before constructing an event, including call replies (id 0) and stale ids.
+        if (support.watch5() && support.interceptExpand(id, slot, pick, payload.length)) return;
         if (support.watch5() && (id < 0 || (id != 0 && !notifications.containsKey(id)))) {
             WatchExtras.trace("quick reply rejected: local or unknown id");
             support.sendReplyOutcome(false, pick);
