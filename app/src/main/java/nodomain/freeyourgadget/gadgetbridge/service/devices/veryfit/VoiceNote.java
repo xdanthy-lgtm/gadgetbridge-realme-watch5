@@ -42,7 +42,7 @@ final class VoiceNote {
     }
 
     static final int MAX_BYTES = 2 * 1024 * 1024;
-    static final int RATE = 48000; // Android Opus decoder, mono PCM16
+    static final int RATE = VoiceStream.RATE; // Android Opus decoder, mono PCM16
     private static final int MAX_SECONDS = 120;
     final Attachment source;
     final int seconds;

@@ -4,12 +4,14 @@ package nodomain.freeyourgadget.gadgetbridge.service.devices.veryfit;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 import static org.robolectric.Shadows.shadowOf;
-import static nodomain.freeyourgadget.gadgetbridge.service.devices.veryfit.VoiceOutput.Gate.Decision.*;
 import static nodomain.freeyourgadget.gadgetbridge.service.devices.veryfit.VoiceQueue.Find.*;
 
 import android.app.Application;
 import android.app.Notification;
 import android.content.Context;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.media.AudioTrack;
 import android.net.Uri;
 import android.os.Looper;
 import android.os.ParcelUuid;
@@ -146,19 +148,20 @@ public class WatchVoiceTest {
     }
 
     @Test public void independentRouteChecksAndWarmupBlockBothReportedDrops() {
+        byte[] tone = new byte[9600];
         for (int ms : new int[]{845, 859}) {
-            VoiceOutput.Gate gate = new VoiceOutput.Gate();
-            assertEquals(SILENCE, gate.check(0, true, true));
-            assertEquals(SILENCE, gate.check(ms - 1, true, true));
-            assertEquals(VoiceOutput.Gate.Decision.STOP, gate.check(ms, false, true));
+            VoiceStream stream = new VoiceStream(tone, 0);
+            VoiceStream.Sink silence = (data,off,size) -> {
+                assertNotSame(tone,data);
+                return size;
+            };
+            assertEquals(VoiceStream.Result.WAIT,stream.tick(0,true,0,silence));
+            assertEquals(VoiceStream.Result.WAIT,stream.tick(ms - 1,true,1920,silence));
+            assertEquals(VoiceStream.Result.LOST,stream.tick(ms,false,1920,silence));
+            assertEquals(VoiceStream.Result.LOST,stream.tick(2000,true,1920,silence));
         }
-        VoiceOutput.Gate gate = new VoiceOutput.Gate();
-        assertEquals(SILENCE, gate.check(0, false, true));
-        assertEquals(SILENCE, gate.check(200, true, true));
-        assertEquals(SILENCE, gate.check(1699, true, true));
-        assertEquals(PCM, gate.check(1700, true, true));
-        assertEquals(VoiceOutput.Gate.Decision.STOP, gate.check(1701, true, false));
-        assertEquals(VoiceOutput.Gate.Decision.STOP, new VoiceOutput.Gate().check(8000, false, false));
+        VoiceStream stream = new VoiceStream(tone,0);
+        assertEquals(VoiceStream.Result.LOST,stream.tick(8000,true,0,(data,off,size) -> size));
     }
 
     @Test public void legacyFolderAndUnapprovedProbesCannotPlay() {
@@ -178,6 +181,100 @@ public class WatchVoiceTest {
             }
         } finally {
             WatchExtras.prefs(context).edit().remove("permanent").commit();
+        }
+    }
+
+    @Test public void noProgressOrBrokenWriteNeverStartsAudio() {
+        byte[] pcm = new byte[9600];
+        VoiceStream stream = new VoiceStream(pcm, 0);
+        for (int ms = 0; ms <= 2000; ms += 10) {
+            var result = stream.tick(ms, true, 0, (data, off, len) -> {
+                assertNotSame(pcm, data);
+                return 0;
+            });
+            assertEquals(ms == 2000 ? VoiceStream.Result.STALLED : VoiceStream.Result.WAIT, result);
+        }
+        assertEquals(0, stream.position());
+        for (int broken : new int[]{-1,1,VoiceStream.BLOCK + 2}) {
+            VoiceStream invalid = new VoiceStream(pcm,0);
+            assertEquals(VoiceStream.Result.INVALID,invalid.tick(0,true,0,(d,o,n) -> broken));
+            assertEquals(VoiceStream.Result.INVALID,invalid.tick(1600,true,0,(d,o,n) -> n));
+        }
+    }
+
+    @Test public void clockAloneCannotOpenGateOrReportPlaybackOnZeroWrite() {
+        byte[] pcm = new byte[9600];
+        VoiceStream stream = new VoiceStream(pcm, 0);
+        stream.tick(0,true,0,(d,o,n) -> n);
+        stream.tick(1500,true,0,(d,o,n) -> { assertNotSame(pcm,d); return 0; });
+        assertEquals(VoiceStream.Result.WAIT,stream.tick(1510,true,1920,(d,o,n) -> 0));
+        assertFalse(stream.started());
+        assertEquals(VoiceStream.Result.START,stream.tick(1520,true,1920,(d,o,n) -> 200));
+        assertEquals(0,stream.position());
+        assertTrue(stream.observe(2020));
+        assertFalse(stream.observe(0));
+        assertEquals(100,stream.position());
+    }
+
+    @Test public void stopsAndFlushesOnEarpieceFallback() {
+        for (VoiceRoute route : new VoiceRoute[]{VoiceRoute.TRACK_FIRST,VoiceRoute.DEVICE_FIRST}) {
+            Context app = mock(Context.class);
+            AudioManager sound = mock(AudioManager.class);
+            when(app.getSystemService(AudioManager.class)).thenReturn(sound);
+            AudioDeviceInfo watch = mock(AudioDeviceInfo.class);
+            String address = "10:11:22:33:44:55";
+            when(watch.isSink()).thenReturn(true);
+            when(watch.getAddress()).thenReturn(address);
+            when(watch.getId()).thenReturn(42);
+            when(watch.getType()).thenReturn(AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+            when(sound.getAvailableCommunicationDevices()).thenReturn(java.util.List.of(watch));
+            when(sound.requestAudioFocus(any(android.media.AudioFocusRequest.class)))
+                    .thenReturn(AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+            when(sound.setCommunicationDevice(watch)).thenReturn(true);
+            when(sound.getCommunicationDevice()).thenReturn(watch);
+            when(sound.getMode()).thenReturn(AudioManager.MODE_NORMAL, AudioManager.MODE_IN_COMMUNICATION);
+            AudioTrack track = mock(AudioTrack.class);
+            when(track.setPreferredDevice(watch)).thenReturn(true);
+            when(track.getRoutedDevice()).thenReturn(watch);
+            int[] counts = new int[3];
+            byte[] tone = new byte[5 * 96000];
+            when(track.write(any(byte[].class),anyInt(),anyInt(),anyInt())).thenAnswer(inv -> {
+                int written = Math.min((int)inv.getArgument(2), 960);
+                counts[0] += written;
+                if (inv.getArgument(0) == tone) counts[1] += written;
+                return written;
+            });
+            when(track.getPlaybackHeadPosition()).thenAnswer(inv -> counts[0] / 2);
+            try (var builders = mockConstruction(AudioTrack.Builder.class,
+                    withSettings().defaultAnswer(RETURNS_SELF), (builder,ctx) -> when(builder.build()).thenReturn(track))) {
+                VoiceOutput output = new VoiceOutput(app, () -> true, (event,stage,position) -> {
+                    if (stage == VoiceOutput.Stage.ENDED) counts[2]++;
+                },tone,0,35);
+                output.play(address,route);
+                var clock = shadowOf(Looper.getMainLooper());
+                clock.idleFor(1400,java.util.concurrent.TimeUnit.MILLISECONDS);
+                assertEquals(0,counts[1]);
+                clock.idleFor(300,java.util.concurrent.TimeUnit.MILLISECONDS);
+                assertTrue("PCM should reach the mock watch",counts[1] > 0);
+                output.volume(20);
+                verify(track).setVolume(0.2f);
+                AudioDeviceInfo phone = mock(AudioDeviceInfo.class);
+                when(phone.getType()).thenReturn(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
+                when(track.getRoutedDevice()).thenReturn(phone);
+                int before = counts[0];
+                clock.idleFor(20,java.util.concurrent.TimeUnit.MILLISECONDS);
+                assertEquals(1,counts[2]);
+                when(track.getRoutedDevice()).thenReturn(watch);
+                clock.idleFor(1,java.util.concurrent.TimeUnit.SECONDS);
+                assertEquals(before,counts[0]);
+                verify(track).setVolume(0f);
+                verify(track).pause();
+                verify(track).flush();
+                verify(track).release();
+                verify(sound).clearCommunicationDevice();
+                verify(sound).abandonAudioFocusRequest(any());
+                verify(sound).setMode(AudioManager.MODE_NORMAL);
+            }
         }
     }
 

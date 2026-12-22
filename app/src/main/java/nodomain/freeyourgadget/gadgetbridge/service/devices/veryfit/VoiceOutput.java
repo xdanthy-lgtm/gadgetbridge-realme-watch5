@@ -28,36 +28,17 @@ final class VoiceOutput {
     enum Stage { CONNECTING, PLAYING, ENDED }
     interface Listener { void changed(String event, Stage stage, int position); }
 
-    static final class Gate {
-        private long since = -1;
-        enum Decision { SILENCE, PCM, STOP }
-        Decision check(long elapsed, boolean communication, boolean routed) {
-            if (!communication || !routed) {
-                return since >= 0 || elapsed >= 8000 ? Decision.STOP : Decision.SILENCE;
-            }
-            if (since < 0) {
-                if (elapsed >= 8000) return Decision.STOP;
-                since = elapsed;
-            }
-            return elapsed - since >= 1500 ? Decision.PCM : Decision.SILENCE;
-        }
-    }
-
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Context context;
     private final AudioManager manager;
     private final BooleanSupplier connected;
     private final Listener listener;
     private VoiceRoute route = VoiceRoute.TRACK_FIRST;
-    private final Gate gate = new Gate();
-    private final byte[] silence = new byte[VoiceNote.RATE / 25]; // 20 ms, PCM16
+    private final VoiceStream stream;
     private final long started = SystemClock.elapsedRealtime();
-    private final byte[] pcm;
-    private final int start;
-    private int offset, written, gain;
-    private int firstFrame = -1;
-    private int lastPlayed, progress;
-    private long lastProgress, hfpUp = -1;
+    private final int duration;
+    private int gain, progress;
+    private long hfpUp = -1;
     private boolean closed, mode, selected, focused, matched, routed;
     private AudioDeviceInfo target;
     private AudioTrack track;
@@ -68,8 +49,8 @@ final class VoiceOutput {
         manager = context.getSystemService(AudioManager.class);
         this.connected = connected;
         this.listener = listener;
-        this.pcm = pcm;
-        start = offset = position >= pcm.length ? 0 : position;
+        stream = new VoiceStream(pcm, position);
+        duration = pcm.length / VoiceStream.BYTES_PER_MS;
         this.gain = gain;
     }
 
@@ -139,7 +120,7 @@ final class VoiceOutput {
     void play(String address, VoiceRoute requested) {
         route = requested;
         boolean media = route == VoiceRoute.MEDIA;
-        WatchExtras.trace("v9 intento=" + route + " pcm_ms=" + pcm.length / 96 + " desde_ms=" + start / 96);
+        WatchExtras.trace("v9 intento=" + route + " pcm_ms=" + duration + " desde_ms=" + stream.position() / VoiceStream.BYTES_PER_MS);
         try {
             if (closed) return;
             if (!connected.getAsBoolean() || manager.getMode() != AudioManager.MODE_NORMAL ||
@@ -194,7 +175,7 @@ final class VoiceOutput {
                     .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setSampleRate(VoiceNote.RATE).build())
                     .setTransferMode(AudioTrack.MODE_STREAM)
-                    .setBufferSizeInBytes(Math.max(silence.length * 3, AudioTrack.getMinBufferSize(
+                    .setBufferSizeInBytes(Math.max(VoiceStream.BLOCK * 3, AudioTrack.getMinBufferSize(
                             VoiceNote.RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT))).build();
             if (!track.setPreferredDevice(target)) { stop("Preferencia de salida rechazada"); return; }
             track.addOnRoutingChangedListener((android.media.AudioRouting.OnRoutingChangedListener) router -> {
@@ -203,9 +184,9 @@ final class VoiceOutput {
                     if (!onlyWatch()) stop("Cambió la ruta de la pista");
                 } catch (RuntimeException e) { stop("Ruta desconocida"); }
             }, handler);
+            if (track.setVolume(gain / 100f) != AudioTrack.SUCCESS) { stop("Fallo de volumen"); return; }
             track.play();
-            written = track.write(silence, 0, silence.length, AudioTrack.WRITE_NON_BLOCKING);
-            if (written < 0) { stop("Fallo de pista"); return; }
+            if (stream.tick(0, false, 0, this::write) == VoiceStream.Result.INVALID) { stop("Fallo de pista"); return; }
             report("Pista activa con silencio");
             if (route == VoiceRoute.TRACK_FIRST) requestSco();
             pump();
@@ -214,13 +195,18 @@ final class VoiceOutput {
 
     private void report(String event) {
         WatchExtras.trace("v9 " + event + " ms=" + (SystemClock.elapsedRealtime() - started));
-        listener.changed(event, firstFrame < 0 ? Stage.CONNECTING : Stage.PLAYING, start);
+        listener.changed(event, stream.started() ? Stage.PLAYING : Stage.CONNECTING, stream.position());
     }
 
     void volume(int value) {
         gain = value;
-        if (track != null && !closed && firstFrame >= 0 && track.setVolume(gain / 100f) != AudioTrack.SUCCESS)
+        if (track != null && !closed && track.setVolume(gain / 100f) != AudioTrack.SUCCESS)
             stop("Fallo de volumen");
+    }
+
+    private int write(byte[] data, int offset, int length) {
+        if (closed || !connected.getAsBoolean()) return -1;
+        return track.write(data, offset, length, AudioTrack.WRITE_NON_BLOCKING);
     }
 
     private void pump() {
@@ -230,7 +216,7 @@ final class VoiceOutput {
             int currentMode = manager.getMode();
             boolean media = route == VoiceRoute.MEDIA;
             boolean ready = currentMode == (media ? AudioManager.MODE_NORMAL : AudioManager.MODE_IN_COMMUNICATION);
-            boolean changing = currentMode == AudioManager.MODE_NORMAL && elapsed < 1000 && gate.since < 0;
+            boolean changing = currentMode == AudioManager.MODE_NORMAL && elapsed < 1000 && !stream.matched();
             if (!connected.getAsBoolean() || (!ready && !changing) || (!media && manager.isMusicActive()) || elapsed > 135000) {
                 stop("Comunicación interrumpida");
                 return;
@@ -240,40 +226,27 @@ final class VoiceOutput {
             if ((matched && !selectedNow) || (routed && !trackNow)) { stop("Ruta del reloj perdida"); return; }
             matched |= selectedNow;
             routed |= trackNow;
-            if (gate.since < 0 && ready && selectedNow && trackNow) report(media ? "Pista exclusiva A2DP" : "SCO y pista coinciden");
-            Gate.Decision decision = gate.check(elapsed, ready && selectedNow, trackNow);
-            if (decision == Gate.Decision.STOP) { stop("Tiempo agotado en la ruta"); return; }
-            int played = track.getPlaybackHeadPosition() * 2;
-            if (played != lastPlayed || firstFrame < 0) {
-                lastPlayed = played;
-                lastProgress = elapsed;
-            } else if (elapsed - lastProgress >= 2000) {
-                stop("Pista sin avance");
-                return;
+            if (!stream.matched() && ready && selectedNow && trackNow) report(media ? "Pista exclusiva A2DP" : "SCO y pista coinciden");
+            VoiceStream.Result result = stream.tick(elapsed, ready && selectedNow && trackNow,
+                    track.getPlaybackHeadPosition() * 2, (data, offset, size) -> {
+                        if (ready && selectedNow && trackNow) {
+                            // Recheck after the system calls above, before queuing any new samples.
+                            if (!onlyWatch() || (!media && !same(manager.getCommunicationDevice()))) return -1;
+                        }
+                        return write(data, offset, size);
+                    });
+            switch (result) {
+                case LOST -> { stop("Ruta perdida o agotada"); return; }
+                case STALLED -> { stop("Pista sin avance"); return; }
+                case INVALID -> { stop("Error de pista o ruta"); return; }
+                case FINISHED -> { stop("Fin", true); return; }
+                case START -> report("Reproducción");
+                default -> { }
             }
-            if (firstFrame >= 0 && played >= firstFrame) {
-                int seconds = (start + played - firstFrame) / (2 * VoiceNote.RATE);
-                if (seconds > progress) {
-                    progress = seconds;
-                    listener.changed("Reproducción", Stage.PLAYING, Math.min(offset, start + played - firstFrame));
-                }
-            }
-            if (offset == pcm.length) {
-                if (played >= written) { stop("Fin", true); return; }
-            } else if (firstFrame < 0 || written - played < silence.length * 2) {
-                boolean audible = decision == Gate.Decision.PCM;
-                if (audible && firstFrame < 0) {
-                    firstFrame = written;
-                    volume(gain);
-                    if (closed) return;
-                    report("Reproducción");
-                }
-                int n = audible ? track.write(pcm, offset, Math.min(silence.length, pcm.length - offset),
-                        AudioTrack.WRITE_NON_BLOCKING) :
-                        track.write(silence, 0, silence.length, AudioTrack.WRITE_NON_BLOCKING);
-                if (n < 0) { stop("Error de pista"); return; }
-                written += n;
-                if (audible) offset += n;
+            int seconds = stream.position() / (2 * VoiceStream.RATE);
+            if (stream.started() && seconds > progress) {
+                progress = seconds;
+                listener.changed("Reproducción", Stage.PLAYING, stream.position());
             }
             handler.postDelayed(this::pump, 10);
         } catch (RuntimeException e) { stop("Fallo de ruta"); }
@@ -289,12 +262,12 @@ final class VoiceOutput {
         if (closed) return;
         closed = true;
         handler.removeCallbacksAndMessages(null);
-        int position = start;
+
         if (track != null) {
             release(() -> track.setVolume(0));
             release(track::pause);
-            if (firstFrame >= 0) {
-                try { position += Math.max(0, track.getPlaybackHeadPosition() * 2 - firstFrame); }
+            if (stream.started()) {
+                try { stream.observe(track.getPlaybackHeadPosition() * 2); }
                 catch (RuntimeException ignored) {}
             }
             release(track::flush);
@@ -307,7 +280,7 @@ final class VoiceOutput {
         if (mode) release(() -> manager.setMode(AudioManager.MODE_NORMAL));
         if (focused) release(() -> manager.abandonAudioFocusRequest(focus));
         WatchExtras.trace("v9 ruta=" + route + " completado=" + complete + " consumido_ms="
-                + (complete ? offset : Math.min(offset, position)) / 96 + " " + reason + " ms=" + (SystemClock.elapsedRealtime() - started));
-        listener.changed(reason, Stage.ENDED, complete ? 0 : Math.min(offset, position));
+                + stream.position() / VoiceStream.BYTES_PER_MS + " " + reason + " ms=" + (SystemClock.elapsedRealtime() - started));
+        listener.changed(reason, Stage.ENDED, complete ? 0 : stream.position());
     }
 }
