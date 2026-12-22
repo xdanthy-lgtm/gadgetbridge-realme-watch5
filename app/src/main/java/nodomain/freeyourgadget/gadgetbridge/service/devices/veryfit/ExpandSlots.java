@@ -11,7 +11,8 @@ import static nodomain.freeyourgadget.gadgetbridge.devices.veryfit.VeryFitConsta
 /** A watch reports numbers, never the chosen text. Never silently move a reserved slot. */
 final class ExpandSlots<T> {
     static final String LABEL = "Ampliar";
-    static final long TTL = 120000;
+    static final int LIMIT = 30;
+    static final long TTL = 24 * 60 * 60 * 1000L;
     record Plan(int slot, List<String> replies) {}
     record Entry<T>(int notification, T image, boolean demo, long until) {}
     private final Map<Integer, Entry<T>> entries = new LinkedHashMap<>();
@@ -35,20 +36,44 @@ final class ExpandSlots<T> {
         return new Plan(slot, list);
     }
 
-    synchronized void remember(int wire, int id, T image, boolean demo, long now) {
-        if (wire >= 0 || id <= 0 || image == null) throw new IllegalArgumentException();
-        forget(id);
-        if (entries.size() >= 6) entries.remove(entries.keySet().iterator().next());
-        entries.put(wire, new Entry<>(id, image, demo, now + TTL));
+    // A single Android notification can yield several independent watch notifications.
+    // Expiry and eviction use arrival time. Looking at a photo never renews its lifetime.
+    synchronized void remember(int wire, int id, T image, boolean demo, long now, long lifetime) {
+        if (wire >= 0 || id <= 0 || image == null || lifetime < 1 || lifetime > TTL || entries.containsKey(wire))
+            throw new IllegalArgumentException();
+        prune(now);
+        if (entries.size() >= LIMIT) entries.remove(entries.keySet().iterator().next());
+        entries.put(wire, new Entry<>(id, image, demo, now + lifetime));
     }
 
-    synchronized Entry<T> take(int wire, int slot, int pinned, long now) {
+    synchronized Entry<T> lookup(int wire, int slot, int pinned, long now) {
         if (wire >= 0 || pinned < 1 || pinned > REPLY_SLOTS || slot != pinned) return null;
-        Entry<T> entry = entries.remove(wire);
-        return entry != null && now < entry.until() ? entry : null;
+        prune(now);
+        return entries.get(wire);
+    }
+
+    synchronized boolean valid(int wire, Entry<T> expected, long now) {
+        return expected != null && entries.get(wire) == expected && now < expected.until();
+    }
+
+    synchronized boolean contains(java.util.function.Predicate<T> predicate, long now) {
+        prune(now);
+        for (Entry<T> e : entries.values()) if (predicate.test(e.image())) return true;
+        return false;
+    }
+
+    synchronized int size(long now) {
+        prune(now);
+        return entries.size();
+    }
+
+    synchronized long prune(long now) {
+        entries.values().removeIf(e -> now >= e.until());
+        long next = Long.MAX_VALUE;
+        for (Entry<T> e : entries.values()) next = Math.min(next, e.until());
+        return next;
     }
 
     synchronized void forget(int id) { entries.values().removeIf(e -> e.notification() == id); }
-    synchronized void expire(int wire) { entries.remove(wire); }
     synchronized void clear() { entries.clear(); }
 }

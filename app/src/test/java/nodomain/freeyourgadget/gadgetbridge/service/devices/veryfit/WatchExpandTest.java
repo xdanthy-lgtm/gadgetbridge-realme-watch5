@@ -33,28 +33,46 @@ public class WatchExpandTest {
         assertNull(ExpandSlots.plan(List.of(" "), 1));
     }
 
-    @Test public void selectsExactPhotoOnceRegardlessOfArrivalOrder() {
+    @Test public void repeatedPicksNeverChangeThePhotoOrRenewTheOriginalDeadline() {
         ExpandSlots<String> slots = new ExpandSlots<>();
-        slots.remember(-11, 11, "first", true, 0);
-        slots.remember(-12, 12, "second", false, 10);
-        for (int id : new int[]{0, 11, 12, -1, -13}) assertNull(slots.take(id, 3, 3, 100));
-        for (int slot : new int[]{0, 1, 2, 4, 11, 255}) assertNull(slots.take(-11, slot, 3, 100));
-        assertEquals("first", slots.take(-11, 3, 3, 101).image());
-        assertNull(slots.take(-11, 3, 3, 102));
-        assertEquals("second", slots.take(-12, 3, 3, 102).image());
+        slots.remember(-11, 11, "first", true, 0, ExpandSlots.TTL);
+        slots.remember(-12, 11, "second", false, 10, ExpandSlots.TTL);
+        for (int id : new int[]{0, 11, 12, -1, -13}) assertNull(slots.lookup(id, 3, 3, 100));
+        for (int slot : new int[]{0, 1, 2, 4, 11, 255}) assertNull(slots.lookup(-11, slot, 3, 100));
+        assertEquals("first", slots.lookup(-11, 3, 3, 101).image());
+        assertEquals("second", slots.lookup(-12, 3, 3, 102).image());
+        assertEquals("first", slots.lookup(-11, 3, 3, 86399999).image());
+        assertNull(slots.lookup(-11, 3, 3, 86400000));
+        assertEquals("second", slots.lookup(-12, 3, 3, 86400000).image());
+        assertNull(slots.lookup(-12, 3, 3, 86400010));
     }
 
-    @Test public void expiryDismissalReplacementEvictionAndResetInvalidateTickets() {
+    @Test public void thirtyFirstEvictsOldestEvenIfJustViewed() {
         ExpandSlots<String> slots = new ExpandSlots<>();
-        for (int i = 1; i <= 7; i++) slots.remember(-i, i, "fixture", true, 0);
-        assertNull(slots.take(-1, 1, 1, 0));
-        slots.forget(2);
-        assertNull(slots.take(-2, 1, 1, 1));
-        slots.remember(-8, 3, "updated", true, 2);
-        assertNull(slots.take(-3, 1, 1, 2));
-        assertNull(slots.take(-4, 1, 1, ExpandSlots.TTL));
-        slots.clear();
-        assertNull(slots.take(-8, 1, 1, 3));
+        for (int i=1; i<=30; i++) slots.remember(-i, i, "fixture"+i, true, i, ExpandSlots.TTL);
+        assertEquals(30, slots.size(31));
+        assertNotNull(slots.lookup(-1, 1, 1, 32));
+        slots.remember(-31, 31, "fixture31", true, 33, ExpandSlots.TTL);
+        assertNull(slots.lookup(-1, 1, 1, 34));
+        assertEquals(30, slots.size(34));
+        for (int i=2; i<=31; i++) assertEquals("fixture"+i, slots.lookup(-i, 1, 1, 35).image());
+    }
+
+    @Test public void dismissalAndExpiryDuringEncodingInvalidateOnlyTheCorrectEntries() {
+        ExpandSlots<String> slots = new ExpandSlots<>();
+        slots.remember(-1, 8, "a", true, 0, ExpandSlots.TTL);
+        slots.remember(-2, 8, "b", true, 0, ExpandSlots.TTL);
+        slots.remember(-3, 9, "c", true, 0, 3600000);
+        var first = slots.lookup(-1,1,1,20);
+        var third = slots.lookup(-3,1,1,20);
+        slots.forget(8);
+        assertFalse(slots.valid(-1,first,30));
+        assertNull(slots.lookup(-2,1,1,30));
+        assertTrue(slots.valid(-3,third,3599999));
+        assertFalse(slots.valid(-3,third,3600000));
+        assertEquals(0,slots.size(3600000));
+        assertThrows(IllegalArgumentException.class,
+                () -> slots.remember(-4, 4, "d", false, 5, ExpandSlots.TTL+1));
     }
 
     @Test public void lz4RoundTripNoiseFlatRunsAndOverlaps() {

@@ -13,12 +13,84 @@ import java.util.concurrent.*;
 
 /** Short-lived handoff from the listener to the service in the same process. No disk photo cache. */
 public final class WatchMedia {
-    private static final Map<Integer,WatchMedia> items = new LinkedHashMap<>();
+    private static final Map<Integer,Batch> items = new LinkedHashMap<>();
     private static final ThreadPoolExecutor io = new ThreadPoolExecutor(0, 1, 15, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(4));
     private final Object input;
     private final boolean local;
-    private WatchMedia(Object input,boolean local) { this.input = input; this.local=local; }
+    record Key(long timestamp, String sender, Uri uri) {
+        @Override public String toString() { return "photo"; }
+    }
+
+    record Batch(WatchMedia single, List<WatchMedia> photos, boolean summary, boolean lastIsPhoto) {}
+    final Key key;
+    private WatchMedia(Object input,boolean local) { this(input, local, null); }
+    private WatchMedia(Object input, boolean local, Key key) {
+        this.input = input;
+        this.local = local;
+        this.key = key;
+    }
+
+    // Only explicit attachments of current incoming messages. Never infer an older picture
+    // from a caption, historic messages, a large icon, the summary text or a filesystem path.
+    static Batch grouped(Notification n, boolean demo) {
+        if (Build.VERSION.SDK_INT < 33 || n.visibility == Notification.VISIBILITY_SECRET || n.extras == null)
+            return null;
+        NotificationCompat.MessagingStyle style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n);
+        if (style == null) return null;
+        Map<Uri,WatchMedia> distinct = new LinkedHashMap<>();
+        Set<Uri> ambiguous = new HashSet<>();
+        Key last = null;
+        for (NotificationCompat.MessagingStyle.Message message : style.getMessages()) {
+            last = null;
+            String mime = message.getDataMimeType();
+            Uri uri = message.getDataUri();
+            if (message.getPerson() == null || message.getPerson().getName() == null ||
+                    message.getTimestamp() <= 0 || mime == null || !mime.toLowerCase(Locale.ROOT).startsWith("image/")
+                    || uri == null || !"content".equals(uri.getScheme()) || uri.getAuthority() == null ||
+                    uri.getAuthority().contains("@") || ambiguous.contains(uri)) continue;
+            String sender = message.getPerson().getName().toString().trim();
+            if (sender.isEmpty()) continue;
+            Key key = new Key(message.getTimestamp(), sender, uri);
+            WatchMedia prior = distinct.get(uri);
+            if (prior != null && !key.equals(prior.key)) {
+                distinct.remove(uri);
+                ambiguous.add(uri);
+                continue;
+            }
+            distinct.put(uri, new WatchMedia(uri, demo, key));
+            last = key;
+        }
+        if (distinct.isEmpty() && ambiguous.isEmpty()) return null;
+        List<WatchMedia> photos = new ArrayList<>(distinct.values());
+        if (photos.size() > ExpandSlots.LIMIT)
+            photos = photos.subList(photos.size() - ExpandSlots.LIMIT, photos.size());
+        return new Batch(null, photos, (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0, last != null);
+    }
+
+    public static boolean hasGrouped(Notification n) {
+        try {
+            if (!WatchExpand.collectGroups()) return false;
+            Batch batch = grouped(n, false);
+            return batch != null && !batch.photos().isEmpty();
+        } catch (RuntimeException ignored) { return false; }
+    }
+
+
+    /** Same MessagingStyle parser as a grouped notification, without posting to Android. */
+    static Batch demoGroup(Context context) {
+        androidx.core.app.Person local = new androidx.core.app.Person.Builder().setName("Prueba").build();
+        androidx.core.app.Person sender = new androidx.core.app.Person.Builder().setName("Watch 5").build();
+        NotificationCompat.MessagingStyle style = new NotificationCompat.MessagingStyle(local);
+        long now = System.currentTimeMillis();
+        for (int i = 1; i <= 3; i++) {
+            style.addMessage(new NotificationCompat.MessagingStyle.Message("Imagen", now + i, sender)
+                    .setData(i == 1 ? "image/png" : "image/webp", Uri.parse("content://watch5.demo/" + i)));
+        }
+        Notification n = new NotificationCompat.Builder(context, "watch5_group_fixture")
+                .setSmallIcon(android.R.drawable.ic_dialog_info).setStyle(style).build();
+        return grouped(n, true);
+    }
 
     static WatchMedia demo(Bitmap bitmap) { return new WatchMedia(bitmap, true); }
 
@@ -72,20 +144,23 @@ public final class WatchMedia {
                     +" incoming="+(last.getPerson()!=null));
             }
             boolean enabled = test || WatchExtras.prefs(context).getBoolean("v5Photos",false);
+            Batch group = enabled && !test && WatchExpand.collectGroups() ? grouped(n, false) : null;
+            boolean available = group == null ? data != null : !group.photos().isEmpty();
             WatchExtras.trace("image test="+test+" style="+n.extras.containsKey(Notification.EXTRA_MESSAGES)
                     +" big="+n.extras.containsKey(Notification.EXTRA_PICTURE)
                     +" icon="+n.extras.containsKey(Notification.EXTRA_PICTURE_ICON)
                     +" input="+(data instanceof Uri ? "uri" : data instanceof Bitmap ? "bitmap" :
                     data instanceof Icon ? "icon":"none")+" enabled="+enabled);
             if(!test && (n.flags & Notification.FLAG_GROUP_SUMMARY)==0){
-                if(data==null) WatchExtras.mediaStatus("Último aviso · sin imagen adjunta identificable");
+                if(!available) WatchExtras.mediaStatus("Último aviso · sin imagen adjunta identificable");
                 else if(!enabled) WatchExtras.mediaStatus("Último aviso · imagen detectada, envío desactivado");
                 else WatchExtras.mediaStatus("Último aviso · imagen detectada");
             }
-            if (!enabled || data==null) return false;
+            if (!enabled || !available) return false;
+            Batch batch = group != null ? group : new Batch(new WatchMedia(data,test), Collections.emptyList(), false, true);
             synchronized(items) {
-                if (items.size()>=6) items.remove(items.keySet().iterator().next());
-                items.put(id,new WatchMedia(data,test));
+                if (items.size()>=ExpandSlots.LIMIT) items.remove(items.keySet().iterator().next());
+                items.put(id,batch);
             }
             Sound.h.postDelayed(()->take(id),12000);
             return true;
@@ -111,7 +186,7 @@ public final class WatchMedia {
         if(cache.remove(b))bytes-=b.getAllocationByteCount();
     }
 
-    static WatchMedia take(int id) { synchronized(items) { return items.remove(id); } }
+    static Batch take(int id) { synchronized(items) { return items.remove(id); } }
 
     void read(Context context, java.util.function.Consumer<Bitmap> callback) {
         try {
@@ -155,6 +230,19 @@ public final class WatchMedia {
         // Ask ContentResolver for exactly this attachment. Never inspect a raw path.
         String authority=u.getAuthority();
         if(authority==null || authority.contains("@"))return null;
+        if (local && key != null) {
+            if (!"watch5.demo".equals(authority)) return null;
+            String asset = switch (u.getPath()) {
+                case "/1" -> "demo.png";
+                case "/2" -> "star.webp";
+                case "/3" -> "ball.webp";
+                default -> null;
+            };
+            if (asset == null) return null;
+            try (java.io.InputStream stream = c.getAssets().open("watch5/" + asset)) {
+                return BitmapFactory.decodeStream(stream);
+            }
+        }
         if(authority.equals(c.getPackageName()+".screenshot_provider")) {
             if(!local || !(u.getPath()!=null && u.getPath().matches("/images/w5-(star[.]webp|ball[.]webp|square[.]gif|landscape[.]jpg|mountain[.]png)") || "/images/w5-sun.png".equals(u.getPath())))return null;
         } else {

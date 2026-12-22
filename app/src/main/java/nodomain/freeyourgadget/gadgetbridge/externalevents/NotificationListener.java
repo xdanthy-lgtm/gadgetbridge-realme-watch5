@@ -447,7 +447,8 @@ public class NotificationListener extends NotificationListenerService {
             {WatchExtras.trace("drop11");return;}
         }
 
-        final boolean hasPicture = notificationHasPicture(sbn.getNotification());
+        final boolean groupedPhotos = "com.whatsapp".equals(sbn.getPackageName()) && WatchMedia.hasGrouped(sbn.getNotification());
+        final boolean hasPicture = groupedPhotos || notificationHasPicture(sbn.getNotification());
 
         if (shouldIgnoreNotification(sbn, false, hasPicture, settings, appConfig)) {
             if (!"com.sec.android.app.clockpackage".equals(sbn.getPackageName())) {  // workaround to allow phone alarm notification
@@ -565,12 +566,13 @@ public class NotificationListener extends NotificationListenerService {
         NotificationCompat.WearableExtender wearableExtender = new NotificationCompat.WearableExtender(notification);
         // The landscape has a phone-only, immutable action. Never put it into the action
         // lookup used for wearable replies, including the fallback for custom actions.
-        List<NotificationCompat.Action> wearableActions = fixture == 9
+        final boolean photoSummary = groupedPhotos && NotificationCompat.isGroupSummary(notification);
+        List<NotificationCompat.Action> wearableActions = fixture == 9 || photoSummary
                 ? java.util.Collections.emptyList() : wearableExtender.getActions();
 
         // Some apps such as Telegram send both a group + normal notifications, which would get sent in duplicate to the devices
         // Others only send the group summary, so they need to be whitelisted
-        if (wearableActions.isEmpty() && NotificationCompat.isGroupSummary(notification)
+        if (!photoSummary && wearableActions.isEmpty() && NotificationCompat.isGroupSummary(notification)
                 && !GROUP_SUMMARY_WHITELIST.contains(source)) { //this could cause #395 to come back
             LOG.info("Not forwarding notification, FLAG_GROUP_SUMMARY is set and no wearable action present. Notification flags: {}", notification.flags);
             {WatchExtras.trace("drop18");return;}
@@ -606,7 +608,7 @@ public class NotificationListener extends NotificationListenerService {
             }
         }
 
-        if (fixture != 9 && !hasWearableActions && notification.actions != null) {
+        if (fixture != 9 && !photoSummary && !hasWearableActions && notification.actions != null) {
             // If no wearable actions are sent, fallback to normal custom actions
             for (final Notification.Action act : notification.actions) {
                 final NotificationSpec.Action customAction = new NotificationSpec.Action();
@@ -656,10 +658,11 @@ public class NotificationListener extends NotificationListenerService {
             if (fixture == 9) notificationSpec.setAttachedActions(null);
             notificationSpec.setChannelId("watch5_fixture_"+fixture);
         }
+        if (photoSummary) notificationSpec.setAttachedActions(null);
         if (WatchMedia.collect(this,notification,notificationSpec.getId(),fixture!=0)) {
             if(StringUtils.isBlank(notificationSpec.getBody()))notificationSpec.setBody("Fotografía recibida");
             lastPictureNotificationTime = notificationSpec.getWhen();
-        }
+        } else if (photoSummary) return;
 
         notificationBurstPrevention.put(source, curTime);
         if (notification.when == 0) {

@@ -1,4 +1,8 @@
-# Watch 5 · v8.1 experimental
+# Watch 5 · v8.2 experimental
+
+[Historial de fotos y selección repetida · Prueba v8.2 para Isabel](PRUEBA-v8.2.md)
+
+[Resultados físicos del paisaje en v8.1](RESULTADOS-v8.1.md)
 
 [Respuesta rápida → Ampliar · Guía de prueba para Isabel](PRUEBA-v8.1.md)
 
@@ -10,6 +14,6 @@ La carpeta tests contiene comprobaciones locales y generadores de tarjetas sint�
 
 [Guía de compilación, prueba y diagnóstico de la v7.1](PRUEBA-v7.1.md)
 
-En la v8.1, la ampliación de fotos está desactivada hasta confirmar el ensayo sintético. Elige «Configurar Ampliar y probar con paisaje» en Watch 5 · WhatsApp. Encontrar teléfono conserva su función habitual. Las guías anteriores corresponden a sus respectivas versiones.
+En la v8.2, la ampliación de fotos reales requiere una nueva confirmación. Para el ensayo sintético elige «Probar tres fotos agrupadas» en Watch 5 · WhatsApp. Encontrar teléfono conserva su función habitual. Las guías anteriores corresponden a sus respectivas versiones.
 
 Esta instantánea no contiene el historial Git, claves, SDK ni configuración local. Gradle utiliza metadatos Git para la versión. Revisar .gitmodules antes de configurar las dependencias externas. Dos literales del controlador Withings Steel HR se dejaron vacíos por precaución. Verificar ese controlador por separado antes de usarlo.

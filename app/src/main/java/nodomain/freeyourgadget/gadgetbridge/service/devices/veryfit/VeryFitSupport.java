@@ -1246,7 +1246,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
     private final java.util.Map<String, Integer> recent = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>());
     private long nextPage;
     private final java.util.WeakHashMap<android.graphics.Bitmap,Integer> confirmedIcons=new java.util.WeakHashMap<>();
-    private final java.util.ArrayDeque<Runnable> photoQueue=new java.util.ArrayDeque<>();
+    private final WatchPhotoQueue photoQueue = new WatchPhotoQueue();
     private boolean busyPhoto, logoChecked, registrySeen, quarantine;
     private int operation;
     private volatile int session;
@@ -1324,7 +1324,8 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         if(busyPhoto || photoQueue.isEmpty())return;
         if(trial.busy()){waHandler.postDelayed(this::drainPhotos,500);return;}
         busyPhoto=true;
-        photoQueue.removeFirst().run();
+        WatchPhotoQueue.Job job = photoQueue.start();
+        photo(job.spec(), job.fixture(), job.fallback(), job.media());
     }
 
     private void finishPhoto(int ticket, NotificationSpec spec,int slot) {
@@ -1334,18 +1335,23 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
     private void finishPhoto(int ticket, NotificationSpec spec, int slot, android.graphics.Bitmap confirmed) {
         if(ticket!=operation || !busyPhoto)return;
         operation++;
-        if(getDevice().isInitialized()){
+        WatchPhotoQueue.Job job = photoQueue.finish();
+        if(job != null && job.spec() == spec && getDevice().isInitialized()){
             if("com.whatsapp".equals(spec.getSourceAppId()))
                 WatchExtras.mediaStatus(WatchSlots.reserved(slot)?"Reloj · transferencia de miniatura confirmada":
                     "Reloj · se mantiene el logotipo, sin transferencia confirmada");
             boolean demo = "watch5_expand_demo".equals(spec.getChannelId())
                     && getContext().getPackageName().equals(spec.getSourceAppId());
-            int wire = expand.register(spec, confirmed, demo);
+            int wire = expand.register(spec, confirmed, demo, job.media().key);
             if (wire != 0) {
                 deliver(spec, slot, wire);
             } else if (demo) {
                 WatchExtras.trialStatus("No se confirmó la miniatura de prueba. No hay una acción local disponible.");
-            } else deliver(spec,slot);
+            } else if (!job.localOnly()) {
+                deliver(spec,slot);
+            } else {
+                WatchExtras.trace("expand skipped unconfirmed item");
+            }
         }
         busyPhoto=false;
         waHandler.post(this::drainPhotos);
@@ -1356,6 +1362,10 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
     }
     private void waitForRegistry(NotificationSpec spec,int fixture,int fallback,WatchMedia media,int epoch,int retries){
         if(epoch!=session)return;
+        if (!photoQueue.live(spec) || (media.key != null && !expand.allowed(fixture == 9))) {
+            finishPhoto(operation, spec, fallback);
+            return;
+        }
         if(!registrySeen && retries>0 && getDevice().isInitialized()){
             queryApps();
             waHandler.postDelayed(()->waitForRegistry(spec,fixture,fallback,media,epoch,retries-1),900);
@@ -1375,7 +1385,8 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         media.read(getContext().getApplicationContext(),bitmap->{
             if(ticket!=operation || !busyPhoto)return;
             WatchExtras.trace("decoded test="+fixture+" ok="+(bitmap!=null));
-            if(bitmap==null || !getDevice().isInitialized() || fileUpload.isRunning() || appIcons.isRunning()){
+            if(!photoQueue.live(spec) || (media.key != null && !expand.allowed(fixture == 9))
+                    || bitmap==null || !getDevice().isInitialized() || fileUpload.isRunning() || appIcons.isRunning()){
                 finishPhoto(ticket,spec,fallback);return;
             }
             if(fixture==0&&!WatchExtras.prefs(getContext()).getBoolean("v5Photos",false)){finishPhoto(ticket,spec,fallback);return;}
@@ -1429,18 +1440,43 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
             demo.setSourceAppId(getContext().getPackageName());
             demo.setChannelId("watch5_expand_demo");
             demo.setSourceName("Watch 5");
-            demo.setTitle("Paisaje 8.1");
+            demo.setTitle("Paisaje 8.2");
             demo.setBody("Prueba local · 15 s");
-            photoQueue.addLast(() -> photo(demo, 9, appId(getContext().getPackageName()), WatchMedia.demo(bitmap)));
+            photoQueue.add(new WatchPhotoQueue.Job(demo, WatchMedia.demo(bitmap), 9, appId(getContext().getPackageName()), true));
             drainPhotos();
         } catch (IOException e) {
             WatchExtras.trialStatus("No se pudo cargar el paisaje.");
         }
     }
 
+    void expandGroupDemo() {
+        if (!trialReady() || trial.busy() || !photoQueue.isEmpty()) {
+            WatchExtras.trialStatus("Reloj ocupado. Espera a que termine la transferencia.");
+            return;
+        }
+        WatchMedia.Batch group = WatchMedia.demoGroup(getContext());
+        if (group == null || group.photos().size() != 3) {
+            WatchExtras.trialStatus("No se pudo preparar el grupo sintético.");
+            return;
+        }
+        NotificationSpec parent = new NotificationSpec();
+        parent.setSourceAppId(getContext().getPackageName());
+        parent.setSourceName("Watch 5");
+        parent.setChannelId("watch5_expand_demo");
+        photoQueue.group(parent, group, 9, appId(getContext().getPackageName()), expand::contains);
+        drainPhotos();
+    }
+
+    void cancelPhotoQueue() {
+        photoQueue.clear();
+    }
+
     @Override
     public void onDeleteNotification(int id) {
-        expand.forget(id);
+        waHandler.post(() -> {
+            photoQueue.forget(id);
+            expand.forget(id);
+        });
         super.onDeleteNotification(id);
     }
 
@@ -1454,12 +1490,24 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         boolean normal=wa && spec.getKey()!=null && !WatchExtras.prefs(getContext()).getBoolean("nativeWA",false);
         int base=appId(normal||test!=0?getContext().getPackageName():spec.getSourceAppId());
         final int fallback=WatchSlots.reserved(base)?appId(getContext().getPackageName()):base;
-        final WatchMedia media=WatchMedia.take(spec.getId());
+        final WatchMedia.Batch batch=WatchMedia.take(spec.getId());
         final int epoch=session;
         waHandler.post(()->{
             if(epoch!=session || !getDevice().isInitialized())return;
             if (wa) WatchVoice.forwarded(this, spec.getId(), spec.getKey(), spec.getConversationSender(), spec.getBody());
-            boolean picture=media!=null && (wa||test!=0) && spec.getBody()!=null && !spec.getBody().isEmpty();
+            boolean visible = spec.getBody()!=null && !spec.getBody().isEmpty();
+            if (wa && batch != null && !batch.photos().isEmpty()) {
+                if (visible && spec.getKey() != null && expand.allowed(false)) {
+                    int count = photoQueue.group(spec, batch, 0, fallback, expand::skip);
+                    WatchExtras.trace("expand attachments=" + batch.photos().size() + " queued=" + count);
+                    drainPhotos();
+                }
+                // Preserve an unrelated final text or voice message. Never route a failed
+                // grouped photo or a summary through the conventional reply handler.
+                if (batch.summary() || (visible && batch.lastIsPhoto())) return;
+            }
+            WatchMedia media = batch == null ? null : batch.single();
+            boolean picture=media!=null && (wa||test!=0) && visible;
             if(wa && spec.getKey()!=null){
                 String key=String.valueOf(java.util.Objects.hash(spec.getKey(),spec.getWhen()));
                 int hash=java.util.Objects.hash(spec.getTitle(),spec.getBody(),spec.getWhen(),picture);
@@ -1469,8 +1517,10 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
             }
             WatchExtras.trace("route test="+test+" wa="+wa+" picture="+picture);
             if(!picture){deliver(spec,fallback);return;}
-            if(photoQueue.size()>=3){deliver(spec,fallback);return;}
-            photoQueue.addLast(()->photo(spec,test,fallback,media));
+            if (!photoQueue.add(new WatchPhotoQueue.Job(spec,media,test,fallback,false))) {
+                if (!wa || !expand.allowed(false)) deliver(spec,fallback);
+                return;
+            }
             drainPhotos();
         });
     }
@@ -1713,6 +1763,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         trial.reset();
         cannedReplies.reset();
         waHandler.removeCallbacksAndMessages(null);
+        photoQueue.clear();
         appIcons.reset();
         recent.clear();
         calls.dispose();

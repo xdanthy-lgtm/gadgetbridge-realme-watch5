@@ -105,7 +105,7 @@ class VeryFitCannedReplies {
             return;
         }
         final byte[] pick = Arrays.copyOf(payload, VeryFitConstants.LINK_REPLY_LEN);
-        final long now = System.currentTimeMillis();
+        final long now = android.os.SystemClock.elapsedRealtime();
         if (Arrays.equals(pick, lastPick) && now - lastPickTime < ECHO_WINDOW_MS) {
             return;
         }

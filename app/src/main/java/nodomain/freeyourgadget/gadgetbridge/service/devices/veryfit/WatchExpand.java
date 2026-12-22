@@ -9,7 +9,7 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.veryfit.WatchPhotoHistory.Photo;
 
 import java.io.InputStream;
 import java.util.List;
@@ -21,10 +21,13 @@ import java.util.concurrent.TimeUnit;
 
 import nodomain.freeyourgadget.gadgetbridge.model.NotificationSpec;
 
-/** Watch 5 only. No Android reply handles, conversation identifiers or media paths in the cache. */
+/** Watch 5 only. No Android reply handles in the cache. Attachment keys stay in process memory. */
 final class WatchExpand {
     private static final String SLOT = "watch5_expand_slot";
-    private static final String ENABLED = "watch5_expand_photos";
+    // Longer retention and multiple attachments require a fresh explicit opt-in.
+    private static final String ENABLED = "watch5_expand_photos_82";
+    static final String HOURS = "watch5_photo_hours";
+    private static final String SINCE = "watch5_expand_since_82";
     private static final String COUNTER = "watch5_expand_counter";
     private static final ThreadPoolExecutor worker = new ThreadPoolExecutor(0, 1, 10,
             TimeUnit.SECONDS, new ArrayBlockingQueue<>(1));
@@ -33,10 +36,10 @@ final class WatchExpand {
     private final VeryFitSupport host;
     private final WatchTrial trial;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExpandSlots<Bitmap> images = new ExpandSlots<>();
+    private volatile WatchPhotoHistory images;
     private volatile ExpandSlots.Plan sent;
     private volatile int generation;
-    private boolean preparing;
+    private volatile boolean preparing;
     private boolean verified;
 
     WatchExpand(VeryFitSupport host, WatchTrial trial) {
@@ -56,13 +59,19 @@ final class WatchExpand {
 
     void reset() {
         generation++;
-        images.clear();
+        images = null;
         sent = null;
         preparing = verified = false;
         main.removeCallbacksAndMessages(null);
     }
 
+    static boolean collectGroups() {
+        VeryFitSupport support = WatchTrial.currentSupport();
+        return support != null && support.expand != null && support.expand.allowed(false);
+    }
+
     void connectedNow() {
+        WatchPhotoHistory.forDevice(host.getDevice().getAddress(), pinned());
         if (pinned() != 0 && sync(configured(), false) && !trial.prefs().contains(trial.key)) {
             WatchExtras.trialStatus(prefs().getBoolean(ENABLED, false)
                     ? "Ampliar activado para fotos nuevas. Lista solicitada al reconectar."
@@ -90,6 +99,7 @@ final class WatchExpand {
             WatchExtras.trialStatus("No se pudo sincronizar Ampliar. La posición sigue protegida.");
             return false;
         }
+        images = WatchPhotoHistory.forDevice(host.getDevice().getAddress(), plan.slot());
         sent = plan;
         WatchExtras.trace("expand sync slot=" + plan.slot());
         return true;
@@ -102,16 +112,21 @@ final class WatchExpand {
         return plan != null && plan.equals(ExpandSlots.plan(configured(), pinned()));
     }
 
-    void demo() {
+    void demo() { demo(false); }
+    void demo(boolean group) {
         if (!connected() || trial.busy() || !host.trialReady() || trial.prefs().contains(trial.key)) {
             WatchExtras.trialStatus("Conecta el reloj y finaliza cualquier transferencia o restauración.");
             return;
         }
         if (!sync(configured(), true)) return;
         int ticket = generation;
-        WatchExtras.trialStatus("Lista solicitada. Espera el aviso Paisaje 8.1 y comprueba si aparece Ampliar en Respuesta rápida.");
+        WatchExtras.trialStatus(group ? "Espera tres avisos de prueba numerados. Abre uno y pulsa Ampliar."
+                : "Espera el aviso Paisaje 8.2 y comprueba si aparece Ampliar en Respuesta rápida.");
         main.postDelayed(() -> {
-            if (ticket == generation && connected() && consistent()) host.expandDemo();
+            if (ticket == generation && connected() && consistent()) {
+                if (group) host.expandGroupDemo();
+                else host.expandDemo();
+            }
         }, 1500);
     }
 
@@ -124,57 +139,99 @@ final class WatchExpand {
             WatchExtras.trialStatus("Activa primero el envío de miniaturas de WhatsApp.");
             return;
         }
-        prefs().edit().putBoolean(ENABLED, true).apply();
-        WatchExtras.trialStatus("Ampliar activado para nuevas fotos con miniatura confirmada durante 2 minutos por aviso.");
+        prefs().edit().putLong(SINCE, System.currentTimeMillis()).putBoolean(ENABLED, true).apply();
+        WatchExtras.trialStatus("Ampliar activado para fotos nuevas. " + summary());
     }
 
     void disable() {
         prefs().edit().putBoolean(ENABLED, false).apply();
-        generation++;
-        preparing = verified = false;
-        images.clear();
+        clear();
+        verified = false;
         WatchExtras.trialStatus("Ampliación desactivada. La posición Ampliar sigue bloqueada para el envío de mensajes.");
     }
 
-    private boolean allowed(boolean demo) {
+    void clear() {
+        generation++;
+        preparing = false;
+        if (prefs().getBoolean(ENABLED, false)) prefs().edit().putLong(SINCE, System.currentTimeMillis()).apply();
+        host.cancelPhotoQueue();
+        WatchPhotoHistory.clearActive();
+        WatchExtras.trialStatus("Historial de ampliación vacío. El reloj conserva sus avisos.");
+    }
+
+    private int hours() {
+        int hours = trial.prefs().getInt(HOURS, 24);
+        return hours == 1 || hours == 6 ? hours : 24;
+    }
+
+    String summary() {
+        WatchPhotoHistory history = images;
+        return (history == null ? 0 : history.size()) + " de 30 imágenes en memoria. Fotos nuevas durante " + hours() + " h.";
+    }
+
+    // A WhatsApp update may include earlier messages. Do not repopulate a cleared or
+    // newly enabled history from those attachments.
+    boolean skip(WatchMedia.Key key) {
+        return key.timestamp() < prefs().getLong(SINCE, Long.MAX_VALUE)
+                || key.timestamp() <= System.currentTimeMillis() - hours() * 3600000L
+                || contains(key);
+    }
+
+    boolean contains(WatchMedia.Key key) {
+        WatchPhotoHistory history = images;
+        return history != null && history.contains(key);
+    }
+
+    boolean allowed(boolean demo) {
         return connected() && consistent() && (demo || (prefs().getBoolean(ENABLED, false)
                 && trial.prefs().getBoolean("v5Photos", false)));
     }
 
     /** Register only after the exact thumbnail has been acknowledged. Return zero for normal delivery. */
     int register(NotificationSpec spec, Bitmap bitmap, boolean demo) {
-        if (bitmap == null || spec.getId() <= 0 || !allowed(demo)) return 0;
+        return register(spec, bitmap, demo, null);
+    }
+
+    int register(NotificationSpec spec, Bitmap bitmap, boolean demo, WatchMedia.Key key) {
+        WatchPhotoHistory history = images;
+        if (history == null || bitmap == null || spec.getId() <= 0 || !allowed(demo) || history.contains(key)) return 0;
+        if (!demo && key != null && skip(key)) return 0;
         if (!demo && (!"com.whatsapp".equals(spec.getSourceAppId()) || spec.getKey() == null ||
                 spec.getBody() == null || spec.getBody().isEmpty())) return 0;
         int index = prefs().getInt(COUNTER, 0);
         if (index < 0 || index >= 0x0fffffff || !prefs().edit().putInt(COUNTER, index + 1).commit()) return 0;
         int wire = 0x90000000 | index;
-        images.remember(wire, spec.getId(), bitmap, demo, SystemClock.elapsedRealtime());
-        main.postDelayed(() -> images.expire(wire), ExpandSlots.TTL);
+        history.remember(wire, spec.getId(), new Photo(bitmap, key), demo, hours() * 3600000L);
         return wire;
     }
 
-    void forget(int id) { images.forget(id); }
+    void forget(int id) {
+        WatchPhotoHistory history = images;
+        if (history != null) history.forget(id);
+    }
 
     /** A pinned slot remains local even after a restart, expiry, list change or failed upload. */
     boolean intercept(int id, int slot, byte[] pick) {
         int pinned = pinned();
         if (pinned == 0) return false;
         if (slot != pinned && consistent() && id >= 0) return false;
-        ExpandSlots.Entry<Bitmap> entry = images.take(id, slot, pinned, SystemClock.elapsedRealtime());
-        boolean accept = entry != null && allowed(entry.demo());
+        WatchPhotoHistory history = images;
+        ExpandSlots.Entry<Photo> entry = history == null || pinned != slot ? null : history.lookup(id, slot);
+        boolean accept = entry != null && allowed(entry.demo()) && !preparing && !trial.busy()
+                && !trial.prefs().contains(trial.key);
         host.sendReplyOutcome(accept, pick);
         WatchExtras.trace("expand pick slot=" + slot + " bound=" + accept);
         if (accept) {
             int ticket = generation;
             main.post(() -> {
-                if (ticket == generation && allowed(entry.demo())) prepare(entry, ticket);
+                if (ticket == generation && history == images && history.valid(id, entry) && allowed(entry.demo()))
+                    prepare(history, id, entry, ticket);
             });
         }
         return true;
     }
 
-    private void prepare(ExpandSlots.Entry<Bitmap> entry, int ticket) {
+    private void prepare(WatchPhotoHistory history, int wire, ExpandSlots.Entry<Photo> entry, int ticket) {
         if (preparing || trial.busy() || trial.prefs().contains(trial.key)) {
             WatchExtras.trialStatus("Otra transferencia o recuperación está pendiente.");
             return;
@@ -185,7 +242,7 @@ final class WatchExpand {
             encoder.execute(() -> {
                 PhotoFace result = null;
                 try (InputStream in = host.getContext().getAssets().open("watch5/demo.iwf")) {
-                    Bitmap source = entry.image();
+                    Bitmap source = entry.image().bitmap();
                     result = PhotoFace.build(in.readNBytes(65536), pixels(source, 156, 180), pixels(source, 390, 450));
                 } catch (Exception | OutOfMemoryError ignored) {
                     WatchExtras.trace("expand encode failed");
@@ -194,14 +251,20 @@ final class WatchExpand {
                 main.post(() -> {
                     if (ticket != generation) return;
                     preparing = false;
-                    if (face == null || !allowed(entry.demo()) || SystemClock.elapsedRealtime() >= entry.until()) {
+                    if (face == null || !allowed(entry.demo()) || !history.valid(wire, entry)) {
                         WatchExtras.trialStatus("No se puede ampliar este aviso.");
                         return;
                     }
-                    trial.expand(face, () -> ticket == generation && allowed(entry.demo()), () -> {
+                    trial.expand(face, () -> ticket == generation && history == images
+                            && history.valid(wire, entry) && allowed(entry.demo()), () -> {
                         if (entry.demo() && ticket == generation) {
-                            verified = true;
-                            WatchExtras.trialStatus("Original y espacio recuperados. Si viste el paisaje, puedes confirmar y activar las fotos.");
+                            WatchMedia.Key key = entry.image().key();
+                            if (key == null || "/1".equals(key.uri().getPath())) {
+                                verified = true;
+                                WatchExtras.trialStatus("Original y espacio recuperados. Si viste el paisaje, puedes confirmar y activar las fotos.");
+                            } else {
+                                WatchExtras.trialStatus("Original y espacio recuperados. Puedes volver a ampliar el mismo aviso.");
+                            }
                         }
                     });
                 });

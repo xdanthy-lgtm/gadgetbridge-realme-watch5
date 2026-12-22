@@ -98,16 +98,41 @@ public final class WatchExtras extends Activity {
   action.accept(support.expand);
  }
  private void photoPanel(){
-  text("Versión 8.1 · Respuesta rápida → Ampliar");
+  text("Versión 8.2 · Respuesta rápida → Ampliar");
   text("Prueba primero con el paisaje. Si el reloj muestra Ampliar, púlsalo en ese aviso. La carátula anterior se restaurará tras 15 segundos. Mantén Bluetooth conectado.");
   trialView=new TextView(this);trialView.setTextSize(16);trialView.setText(trialInfo);box.addView(trialView);
   button("Configurar Ampliar y probar con paisaje",()->new android.app.AlertDialog.Builder(this)
     .setTitle("Reservar una respuesta local")
     .setMessage("Se enviará la lista global configurada en Gadgetbridge con Ampliar en una posición libre. Puede aparecer en otros avisos. La posición quedará protegida contra envíos. En fotos ampliables se bloquean todas las respuestas al chat. No pulses otras respuestas durante la prueba.")
     .setNegativeButton("Cancelar",null).setPositiveButton("Preparar prueba",(d,i)->expansion(WatchExpand::demo)).show());
+  button("Probar tres fotos agrupadas",()->new android.app.AlertDialog.Builder(this)
+    .setTitle("Tres imágenes sintéticas")
+    .setMessage("Se sincronizará la lista con Ampliar y se enviarán tres avisos numerados al reloj. Abre uno y elige Ampliar. Espera a que vuelva la carátula original antes de volver a usarlo.")
+    .setNegativeButton("Cancelar",null).setPositiveButton("Preparar grupo",(d,i)->expansion(x->x.demo(true))).show());
+  text("Historial de ampliación · Hasta 30 imágenes en memoria. Puedes abrirlas varias veces sin renovar el plazo. Al cerrar el proceso se pierden. El reloj puede conservar menos avisos.");
+  text("Duración para fotos nuevas");
+  RadioGroup durations=new RadioGroup(this);
+  for(int hours:new int[]{1,6,24}){
+   RadioButton choice=new RadioButton(this);
+   choice.setId(android.view.View.generateViewId());
+   choice.setText(hours==1?"1 hora":hours+" horas");
+   durations.addView(choice);
+   choice.setChecked(prefs(this).getInt(WatchExpand.HOURS,24)==hours);
+   choice.setOnClickListener(view->prefs(this).edit().putInt(WatchExpand.HOURS,hours).apply());
+  }
+  box.addView(durations);
+  button("Consultar historial",()->expansion(x->trialStatus(x.summary())));
+  button("Vaciar historial de ampliación",()->new android.app.AlertDialog.Builder(this)
+    .setTitle("¿Olvidar las imágenes en memoria?")
+    .setMessage("Los avisos anteriores ya no se podrán ampliar. Las fotos de WhatsApp y las carátulas originales se conservarán.")
+    .setNegativeButton("Cancelar",null).setPositiveButton("Vaciar",(d,i)->{
+     VeryFitSupport support=WatchTrial.currentSupport();
+     if(support!=null)support.expand.clear();
+     else {WatchPhotoHistory.clearActive();trialStatus("Historial de ampliación vacío.");}
+    }).show());
   button("Confirmar paisaje y activar fotos de WhatsApp",()->new android.app.AlertDialog.Builder(this)
     .setTitle("¿Viste el paisaje y volvió la carátula anterior?")
-    .setMessage("Se permitirá ampliar nuevas fotos con miniatura durante dos minutos por aviso. Si se corta Bluetooth, la imagen puede seguir visible hasta reconectar. Usa esta opción solo después de verificar la prueba.")
+    .setMessage("Se guardarán en memoria hasta 30 imágenes nuevas por el plazo elegido, incluidas las agrupadas que Android identifique. Podrás ampliarlas varias veces. Si se corta Bluetooth, la imagen puede seguir visible hasta reconectar. Usa esta opción solo después de verificar la prueba.")
     .setNegativeButton("Cancelar",null).setPositiveButton("Sí, activar",(d,i)->expansion(WatchExpand::enable)).show());
   button("Desactivar ampliación de fotos",()->expansion(WatchExpand::disable));
   button("Restaurar carátula original",WatchTrial::restore);

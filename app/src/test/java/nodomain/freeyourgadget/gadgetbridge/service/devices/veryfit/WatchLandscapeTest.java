@@ -73,6 +73,7 @@ public class WatchLandscapeTest {
     }
 
     @After public void disconnect() {
+        WatchPhotoHistory.clearActive();
         trial.reset();
     }
 
@@ -245,6 +246,8 @@ public class WatchLandscapeTest {
         replies.onPick(pick(wire, 1));
         main.idle();
         verify(support).queryWatchfaces();
+        replies.onPick(pick(wire, 1)); // immediate protocol echo
+        verify(support).sendReplyOutcome(eq(true), any());
         list(ORIGINAL, 0);
         trial.result(new byte[]{0, 1});
         list(ORIGINAL, 0);
@@ -254,6 +257,23 @@ public class WatchLandscapeTest {
         assertTrue(local.intercept(wire, 1, pick(wire, 1)));
         verify(support, never()).evaluateGBDeviceEvent(any());
         verify(support).sendReplyOutcome(eq(true), any());
+        // A busy channel does not consume the photo. Reopen it after the verified restore.
+        trial.sent(true);
+        list(COPY, trial.bytes);
+        main.idleFor(15, TimeUnit.SECONDS);
+        list(COPY, trial.bytes);
+        trial.result(new byte[]{0, 1});
+        list(ORIGINAL, trial.bytes);
+        trial.result(new byte[]{0, 2});
+        list(ORIGINAL, 0);
+        assertFalse(trial.busy());
+        replies.onPick(pick(wire, 1));
+        main.idle();
+        list(ORIGINAL, 0);
+        trial.result(new byte[]{0, 1});
+        list(ORIGINAL, 0);
+        verify(support, times(2)).trialSend(any(), anyInt());
+        verify(support, never()).evaluateGBDeviceEvent(any());
     }
 
     @Test public void quickPhotoRestoresAfterFifteenSecondsAndOnlyConfirmsAfterCleanup() throws Exception {
