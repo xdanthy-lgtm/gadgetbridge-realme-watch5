@@ -464,13 +464,25 @@ public class WatchVoiceTest {
         when(device.getAddress()).thenReturn(address);
         when(sound.getDevices(AudioManager.GET_DEVICES_OUTPUTS)).thenReturn(new AudioDeviceInfo[0]);
         when(sound.getAvailableCommunicationDevices()).thenReturn(java.util.List.of());
+        var headset = mock(android.bluetooth.BluetoothHeadset.class);
+        when(headset.getConnectionState(device)).thenReturn(android.bluetooth.BluetoothProfile.STATE_CONNECTED);
+        when(headset.getConnectedDevices()).thenReturn(java.util.List.of(device));
+        when(adapter.getProfileProxy(eq(app), any(), eq(android.bluetooth.BluetoothProfile.HEADSET)))
+                .thenAnswer(call -> {
+                    android.bluetooth.BluetoothProfile.ServiceListener listener = call.getArgument(1);
+                    listener.onServiceConnected(android.bluetooth.BluetoothProfile.HEADSET, headset);
+                    return true;
+                });
         VoiceProfiles.snapshot(app, address);
         shadowOf(Looper.getMainLooper()).idleFor(5, java.util.concurrent.TimeUnit.SECONDS);
-        verify(device).getBluetoothClass();
+        verify(headset).isAudioConnected(device);
+        verify(adapter).closeProfileProxy(android.bluetooth.BluetoothProfile.HEADSET, headset);
+        verify(sound, atLeastOnce()).getCommunicationDevice();
+        verify(device, atLeastOnce()).getBluetoothClass();
         verify(device).getUuids();
         verify(device, never()).fetchUuidsWithSdp();
         verify(adapter, never()).startDiscovery();
-        verify(sound).getAvailableCommunicationDevices();
+        verify(sound, atLeastOnce()).getAvailableCommunicationDevices();
         verify(sound, never()).requestAudioFocus(any(android.media.AudioFocusRequest.class));
         verify(sound, never()).setMode(anyInt());
         verify(sound, never()).setCommunicationDevice(any());

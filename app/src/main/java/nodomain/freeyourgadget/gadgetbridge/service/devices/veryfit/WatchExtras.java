@@ -99,7 +99,7 @@ public final class WatchExtras extends Activity {
   action.accept(support.expand);
  }
  private void photoPanel(){
-  text("Versión 8.3 · Respuesta rápida → Ampliar");
+  text("Versión 9.5 · Respuesta rápida → Ampliar");
   text("Prueba primero con el paisaje. Si el reloj muestra Ampliar, púlsalo en ese aviso. La carátula anterior se restaurará tras 15 segundos. Mantén Bluetooth conectado.");
   trialView=new TextView(this);trialView.setTextSize(16);trialView.setText(trialInfo);box.addView(trialView);
   button("Configurar Ampliar y probar con paisaje",()->new android.app.AlertDialog.Builder(this)
@@ -142,7 +142,7 @@ public final class WatchExtras extends Activity {
   button("Limpiar exclusivamente la carátula temporal de prueba",WatchTrial::clean);
  }
  private void audioPanel(){
-  text("Versión 9.4 · Solo tonos sintéticos. El audio privado está bloqueado.");
+  text("Versión 9.5 · Solo tonos sintéticos. El audio privado está bloqueado.");
   text("Espera la confirmación del usuario antes de pulsar Play. Si oyes el Pixel, detén la prueba.");
   for(VoiceRoute route:VoiceRoute.values())button("Elegir "+route.label,()->voice(v->v.route(route)));
   profileView=new TextView(this);box.addView(profileView);
@@ -201,7 +201,7 @@ public final class WatchExtras extends Activity {
   option("v5Photos","Enviar la imagen adjunta por WhatsApp cuando Android la permita");
   option("fillPhoto","Acercar al centro y llenar el icono. Se recortan los bordes de imágenes rectangulares.");
   text("La miniatura usa 60 × 60 píxeles. Se eliminan los márgenes transparentes. Desmarca el acercamiento para mantener la foto completa.");
-  text("Registro del reloj · "+prefs(this).getInt("registry7",0)+" recursos. Se omiten identificadores ocupados o que puedan seguir en el historial.");
+  text("Registro del reloj · "+prefs(this).getInt("registry7",0)+" recursos. Se reutilizan solo miniaturas propias antiguas. Se protegen las últimas 30 y las fotos del historial. Si no hay espacio seguro, el aviso puede mostrar el logotipo y conservar Ampliar.");
   text("Pruebas anteriores · Paisaje sintético de 390 × 450 durante 20 segundos. La acción de estas pruebas está en el Pixel.");
   button("Probar imagen a pantalla completa",()->confirmLandscape(false));
   button("Probar notificación multimedia con opción Ampliar",()->confirmLandscape(true));

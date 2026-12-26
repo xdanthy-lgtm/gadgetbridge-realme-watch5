@@ -37,9 +37,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
@@ -160,6 +161,8 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
             operation++;
             busyPhoto=logoChecked=registrySeen=quarantine=false;
             photoRegistry.clear();readyPhotoRegistry.clear();
+            photoSlots = null;
+            appliedRegistry = 0;
             photoQueue.clear();confirmedIcons.clear();
         });
         musicOpen = false;
@@ -618,24 +621,19 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
      * turns them off, and it says so here rather than anywhere else, so what it reports wins.
      */
     private void handleApps(final byte[] payload) {
-        if (payload.length < 5 || payload[2] != VeryFitConstants.REGISTRY_LIST) {
-            return;
-        }
-
+        final Map<Integer, Boolean> snapshot = WatchPhotoSlots.parse(payload);
+        if (snapshot == null) return;
+        final int epoch = session;
+        final long read = registryReads.incrementAndGet();
         apps.clear();
-        final int count = payload[4] & 0xff;
-        for (int i = 0; i < count; i++) {
-            final int offset = 5 + i * VeryFitConstants.REGISTRY_ENTRY_LEN;
-            if (offset + VeryFitConstants.REGISTRY_ENTRY_LEN > payload.length) {
-                break;
-            }
-            apps.put((payload[offset] & 0xff) | ((payload[offset + 1] & 0xff) << 8),
-                    payload[offset + 3] == VeryFitConstants.APP_READY);
-        }
-        if(5+count*VeryFitConstants.REGISTRY_ENTRY_LEN<=payload.length){
-            final Map<Integer,Boolean> snapshot=new HashMap<>(apps);
-            waHandler.post(()->registryChanged(snapshot));
-        }
+        apps.putAll(snapshot);
+        if (watch5()) waHandler.post(() -> {
+            if (epoch != session || read <= appliedRegistry) return;
+            appliedRegistry = read;
+            WatchExtras.trace("registry fields=" + (payload[0] & 255) + "," + (payload[1] & 255)
+                    + " entries=" + snapshot.size());
+            registryChanged(snapshot);
+        });
         LOG.info("Watch holds {} notification apps, {} of them still pending", apps.size(),
                 Collections.frequency(apps.values(), Boolean.FALSE));
     }
@@ -1000,7 +998,11 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
      * registered first — the same registration a notification from it would have made.
      */
     void queryAppIcon(final int appId) {
-        if (!apps.containsKey(appId)) {
+        queryAppIcon(appId, false);
+    }
+
+    void queryAppIcon(final int appId, boolean overwrite) {
+        if (!overwrite && !apps.containsKey(appId)) {
             apps.put(appId, true);
             sendFramed("veryfit app register", VeryFitConstants.FRAMED_APP_REGISTRY,
                     VeryFitProtocol.appRegistry(VeryFitConstants.REGISTRY_ADD, appId));
@@ -1248,10 +1250,13 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
     private final java.util.WeakHashMap<android.graphics.Bitmap,Integer> confirmedIcons=new java.util.WeakHashMap<>();
     private final WatchPhotoQueue photoQueue = new WatchPhotoQueue();
     private boolean busyPhoto, logoChecked, registrySeen, quarantine;
+    private WatchPhotoSlots photoSlots;
+    private final java.util.concurrent.atomic.AtomicLong registryReads = new java.util.concurrent.atomic.AtomicLong();
+    private long appliedRegistry;
     private int operation;
     private volatile int session;
-    private final java.util.Set<Integer> readyPhotoRegistry = new java.util.HashSet<>();
-    private final java.util.Set<Integer> photoRegistry = new java.util.HashSet<>();
+    private final Set<Integer> readyPhotoRegistry = new HashSet<>();
+    private final Set<Integer> photoRegistry = new HashSet<>();
 
 
     boolean watch5() {
@@ -1271,8 +1276,9 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         WatchExtras.trace("registry logo="+snapshot.get(logo)+" sun="+snapshot.get(WatchSlots.id(0))+
                 " mountain="+snapshot.get(WatchSlots.id(1))+" count="+snapshot.size());
         WatchExtras.prefs(getContext()).edit().putInt("registry7",snapshot.size()).apply();
-        if(logoChecked)return;
-        logoChecked=true;
+        readPhotoSlots();
+        if (logoChecked || snapshot.size() >= WatchPhotoSlots.MAX_LIST) return;
+        logoChecked = true;
         if(Boolean.TRUE.equals(snapshot.get(logo)) && WatchExtras.prefs(getContext()).getBoolean("v5Logo",false))return;
         waHandler.postDelayed(()->{
             if(!getDevice().isInitialized()||trial.busy()||busyPhoto||fileUpload.isRunning()||appIcons.isRunning()||quarantine)return;
@@ -1293,31 +1299,49 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         },1500);
     }
 
-    private String reservePhoto(int fixture) {
-        if(!registrySeen || quarantine)return null;
-        if(fixture>=6 && fixture<=8)return WatchSlots.key(10+fixture-6);
-        if(fixture==1 || fixture==3)return WatchSlots.key(fixture==1?0:1);
-        android.content.SharedPreferences p=WatchExtras.prefs(getContext());
-        if(fixture==0 && !p.getBoolean("v5Photos",false))return null;
-        synchronized(WatchSlots.class) {
-            String scope="pins7."+getDevice().getAddress();
-            java.util.Set<String> pins=new java.util.HashSet<>(p.getStringSet(scope,java.util.Collections.emptySet()));
-            int index=WatchSlots.next(p.getInt(scope+".cursor",14),photoRegistry,pins,appId(getContext().getPackageName()));
-            if(index<0)return null;
-            int id=WatchSlots.id(index);
-            pins.add(Integer.toString(id));
-            if(!p.edit().putStringSet(scope,pins).putInt(scope+".cursor",index+1).commit())return null;
-            WatchExtras.trace("reserved index="+index+" count="+photoRegistry.size());
-            return WatchSlots.key(index);
-        }
+    private Set<Integer> protectedApps() {
+        Set<Integer> ids = new HashSet<>();
+        ids.add(appId(getContext().getPackageName()));
+        ids.add(appId("com.whatsapp"));
+        ids.add(appId("com.whatsapp.w4b"));
+        for (String pkg : getDevicePrefs().getStringSet(DeviceSettingsPreferenceConst.PREF_UPLOAD_NOTIFICATIONS_APP_ICON,
+                Collections.emptySet())) ids.add(appId(pkg));
+        return ids;
     }
 
-    // Never recycle a delivered ID on a phone dismissal. Only release an unused reservation.
-    private void unused(String name){
-        String scope="pins7."+getDevice().getAddress();
-        android.content.SharedPreferences p=WatchExtras.prefs(getContext());
-        java.util.Set<String> pins=new java.util.HashSet<>(p.getStringSet(scope,java.util.Collections.emptySet()));
-        if(pins.remove(Integer.toString(appId(name))))p.edit().putStringSet(scope,pins).apply();
+    private void readPhotoSlots() {
+        String address = getDevice().getAddress();
+        if (address == null || address.isEmpty()) return;
+        String scope = "pins7." + address;
+        SharedPreferences prefs = WatchExtras.prefs(getContext());
+        if (photoSlots == null) {
+            String saved = prefs.getString(scope + ".ready95", null);
+            photoSlots = new WatchPhotoSlots(saved, prefs.getInt(scope + ".cursor", WatchSlots.FIRST),
+                    prefs.getStringSet(scope, Collections.emptySet()), readyPhotoRegistry, protectedApps());
+            if (saved == null || !saved.equals(photoSlots.save())) savePhotoSlots();
+            WatchExtras.trace("photo pool owned=" + photoSlots.size() + " registered=" + photoRegistry.size());
+        } else if (photoSlots.reconcile(photoRegistry, protectedApps())) {
+            savePhotoSlots();
+        }
+        confirmedIcons.values().removeIf(id -> !readyPhotoRegistry.contains(id) || !photoSlots.owns(id));
+    }
+
+    // Commit before any notice is queued. An uncommitted upload can never be a live binding.
+    private boolean savePhotoSlots() {
+        String scope = "pins7." + getDevice().getAddress();
+        boolean saved = WatchExtras.prefs(getContext()).edit()
+                .putString(scope + ".ready95", photoSlots.save())
+                .putInt(scope + ".cursor", photoSlots.cursor()).commit();
+        if (!saved) {
+            quarantine = true;
+            WatchExtras.trace("photo pool storage error");
+        }
+        return saved;
+    }
+
+    private boolean touchPhoto(int icon) {
+        return photoSlots != null && !quarantine && readyPhotoRegistry.contains(icon)
+                && !protectedApps().contains(icon) && photoSlots.touch(icon) && savePhotoSlots();
     }
 
     private void drainPhotos(){
@@ -1336,13 +1360,14 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         if(ticket!=operation || !busyPhoto)return;
         operation++;
         WatchPhotoQueue.Job job = photoQueue.finish();
-        if(job != null && job.spec() == spec && getDevice().isInitialized()){
+        if (job != null && job.spec() == spec && getDevice().isInitialized()
+                && (job.fixture() != 0 || confirmed == null || WatchExtras.prefs(getContext()).getBoolean("v5Photos", false))) {
             if("com.whatsapp".equals(spec.getSourceAppId()))
                 WatchExtras.mediaStatus(WatchSlots.reserved(slot)?"Reloj · transferencia de miniatura confirmada":
                     "Reloj · se mantiene el logotipo, sin transferencia confirmada");
             boolean demo = "watch5_expand_demo".equals(spec.getChannelId())
                     && getContext().getPackageName().equals(spec.getSourceAppId());
-            int wire = expand.register(spec, confirmed, demo, job.media().key);
+            int wire = expand.register(spec, confirmed, demo, job.media().key, slot);
             if (wire != 0) {
                 deliver(spec, slot, wire);
             } else if (demo) {
@@ -1373,7 +1398,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         }
         final int ticket=++operation;
         waHandler.postDelayed(()->{
-            if(ticket!=operation || !busyPhoto)return;
+            if(epoch!=session || ticket!=operation || !busyPhoto)return;
             WatchExtras.trace("image timeout");
             if(appIcons.isRunning()){
                 // No new assignment to the shared file channel while an ACK may still arrive.
@@ -1381,51 +1406,105 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
                 if(!fileUpload.isRunning())appIcons.reset();
             }
             finishPhoto(ticket,spec,fallback);
-        },8500);
+        },13000);
         media.read(getContext().getApplicationContext(),bitmap->{
-            if(ticket!=operation || !busyPhoto)return;
+            if(epoch!=session || ticket!=operation || !busyPhoto)return;
             WatchExtras.trace("decoded test="+fixture+" ok="+(bitmap!=null));
             if(!photoQueue.live(spec) || (media.key != null && !expand.allowed(fixture == 9))
                     || bitmap==null || !getDevice().isInitialized() || fileUpload.isRunning() || appIcons.isRunning()){
                 finishPhoto(ticket,spec,fallback);return;
             }
             if(fixture==0&&!WatchExtras.prefs(getContext()).getBoolean("v5Photos",false)){finishPhoto(ticket,spec,fallback);return;}
-            Integer same=confirmedIcons.get(bitmap);
-            if(same!=null && readyPhotoRegistry.contains(same)){
+            Integer same = confirmedIcons.get(bitmap);
+            if (same != null && touchPhoto(same)) {
                 WatchExtras.trace("reused identical pixels");
-                finishPhoto(ticket,spec,same,bitmap);return;
+                finishPhoto(ticket, spec, same, bitmap);
+                return;
             }
-            String name=reservePhoto(fixture);
-            if(name==null){WatchExtras.trace("image no-slot");finishPhoto(ticket,spec,fallback);return;}
-            int chosen=appId(name);
-            WatchExtras.trace("image test="+fixture+" slot="+chosen);
-            boolean started=appIcons.special(name,bitmap,ok->waHandler.post(()->{
-                if(ticket!=operation)return;
-                if(!ok){finishPhoto(ticket,spec,fallback);return;}
-                if(fixture==0 && !WatchExtras.prefs(getContext()).getBoolean("v5Photos",false)){
-                    finishPhoto(ticket,spec,fallback);return;
-                }
-                readyPhotoRegistry.remove(chosen);
-                queryApps();
-                confirmPhoto(ticket,spec,chosen,fallback,bitmap,2);
-            }));
-            if(!started){unused(name);finishPhoto(ticket,spec,fallback);}
+            transferPhoto(ticket, epoch, spec, fixture, fallback, bitmap, false);
         });
     }
 
-    private void confirmPhoto(int ticket, NotificationSpec spec, int chosen, int fallback, android.graphics.Bitmap bitmap, int retries){
-        waHandler.postDelayed(()->{
-            if(ticket!=operation)return;
-            boolean seen=readyPhotoRegistry.contains(chosen);
-            if(!seen && retries>0){
-                queryApps();
-                confirmPhoto(ticket,spec,chosen,fallback,bitmap,retries-1);
+    private void transferPhoto(int ticket, int epoch, NotificationSpec spec, int fixture, int fallback,
+                               android.graphics.Bitmap bitmap, boolean retry) {
+        if (ticket != operation || epoch != session || !busyPhoto) return;
+        if (photoSlots == null || quarantine || !photoQueue.live(spec) || !getDevice().isInitialized()
+                || trial.busy() || fileUpload.isRunning() || appIcons.isRunning()
+                || (fixture == 0 && !WatchExtras.prefs(getContext()).getBoolean("v5Photos", false))) {
+            finishPhoto(ticket, spec, fallback);
+            return;
+        }
+        WatchPhotoSlots.Choice choice = photoSlots.choose(photoRegistry, readyPhotoRegistry, protectedApps(),
+                WatchPhotoHistory.protectedIcons(getDevice().getAddress()), retry);
+        if (choice == null) {
+            WatchExtras.trace("photo no safe slot count=" + photoRegistry.size());
+            finishWithoutThumbnail(ticket, spec, fallback, bitmap);
+            return;
+        }
+        int chosen = choice.id();
+        // Invalidate both directions before the first byte. Even an interrupted write can change the icon.
+        confirmedIcons.values().removeIf(id -> id == chosen);
+        WatchExtras.trace("photo " + (choice.overwrite() ? "reuse" : "add") + " slot=" + chosen
+                + " count=" + photoRegistry.size() + " retry=" + retry);
+        boolean started = appIcons.photo(choice, bitmap, ok -> waHandler.post(() -> {
+            if (ticket != operation || epoch != session || !busyPhoto) return;
+            if (!ok || !getDevice().isInitialized()) {
+                if (photoSlots != null) photoSlots.reject(choice);
+                finishWithoutThumbnail(ticket, spec, fallback, bitmap);
                 return;
             }
-            WatchExtras.trace("confirmed slot="+chosen+" present="+seen);
-            if(seen)confirmedIcons.put(bitmap,chosen);
-            finishPhoto(ticket,spec,seen?chosen:fallback,seen?bitmap:null);
-        },900);
+            // An old READY bit cannot confirm replacement. Require a complete CRC-valid
+            // read received strictly after FILE_END, including across BLE/main thread handoff.
+            long afterAck = registryReads.get();
+            queryApps();
+            confirmPhoto(ticket, epoch, spec, fixture, choice, fallback, bitmap, afterAck, 2);
+        }));
+        if (!started) finishPhoto(ticket, spec, fallback);
+    }
+
+    private void confirmPhoto(int ticket, int epoch, NotificationSpec spec, int fixture,
+                              WatchPhotoSlots.Choice choice, int fallback, android.graphics.Bitmap bitmap,
+                              long afterAck, int retries) {
+        waHandler.postDelayed(() -> {
+            if (ticket != operation || epoch != session || !busyPhoto) return;
+            int chosen = choice.id();
+            if (!getDevice().isInitialized() || photoSlots == null || quarantine) {
+                finishPhoto(ticket, spec, fallback);
+                return;
+            }
+            boolean fresh = appliedRegistry > afterAck;
+            if ((!fresh || !readyPhotoRegistry.contains(chosen)) && retries > 0) {
+                queryApps();
+                confirmPhoto(ticket, epoch, spec, fixture, choice, fallback, bitmap, afterAck, retries - 1);
+                return;
+            }
+            boolean seen = photoSlots.confirm(choice, afterAck, appliedRegistry, readyPhotoRegistry, protectedApps())
+                    && savePhotoSlots();
+            WatchExtras.trace("confirmed slot=" + chosen + " present=" + seen + " fresh=" + fresh);
+            if (seen) {
+                confirmedIcons.put(bitmap, chosen);
+                finishPhoto(ticket, spec, chosen, bitmap);
+            } else if (fresh && !choice.overwrite() && !photoRegistry.contains(chosen)) {
+                photoSlots.refusedAddition(photoRegistry.size());
+                transferPhoto(ticket, epoch, spec, fixture, fallback, bitmap, true);
+            } else {
+                photoSlots.reject(choice);
+                finishWithoutThumbnail(ticket, spec, fallback, bitmap);
+            }
+        }, 900);
+    }
+
+    // When ownership cannot be established, a local expansion can still use the known
+    // application logo. Never attach an unconfirmed photo icon or enable a WhatsApp reply.
+    private void finishWithoutThumbnail(int ticket, NotificationSpec spec, int fallback, android.graphics.Bitmap bitmap) {
+        int logo = appId(getContext().getPackageName());
+        if (photoQueue.live(spec) && !quarantine && readyPhotoRegistry.contains(logo)
+                && expand.allowed("watch5_expand_demo".equals(spec.getChannelId()))) {
+            WatchExtras.trace("photo neutral logo");
+            finishPhoto(ticket, spec, logo, bitmap);
+        } else {
+            finishPhoto(ticket, spec, fallback);
+        }
     }
 
     void expandDemo() {
@@ -1467,14 +1546,14 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         drainPhotos();
     }
 
-    // Reuse only the registry entry acknowledged for these exact pixels in this connection.
-    int repostIcon(android.graphics.Bitmap bitmap) {
-        Integer icon = confirmedIcons.get(bitmap);
-        return icon != null && readyPhotoRegistry.contains(icon) && trialReady() ? icon : 0;
+    boolean canRepostIcon(int icon) {
+        if (!trialReady()) return false;
+        if (icon == appId(getContext().getPackageName())) return readyPhotoRegistry.contains(icon);
+        return touchPhoto(icon);
     }
 
     void repostPhoto(int icon, int wire, int fixture) {
-        if (wire >= 0 || !WatchSlots.reserved(icon)) return;
+        if (wire >= 0 || (!WatchSlots.reserved(icon) && icon != appId(getContext().getPackageName()))) return;
         NotificationSpec notice = new NotificationSpec();
         notice.setSourceAppId(getContext().getPackageName());
         notice.setSourceName("Watch 5");
@@ -1506,7 +1585,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         boolean normal=wa && spec.getKey()!=null && !WatchExtras.prefs(getContext()).getBoolean("nativeWA",false);
         int base=appId(normal||test!=0?getContext().getPackageName():spec.getSourceAppId());
         final int fallback=WatchSlots.reserved(base)?appId(getContext().getPackageName()):base;
-        final WatchMedia.Batch batch=WatchMedia.take(spec.getId());
+        final WatchMedia.Batch batch=WatchMedia.take(spec.getId(), spec.getKey());
         final int epoch=session;
         waHandler.post(()->{
             if(epoch!=session || !getDevice().isInitialized())return;
@@ -1561,7 +1640,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         if(notificationSpec.getChannelId()!=null && notificationSpec.getChannelId().startsWith("watch5_fixture_"))
             WatchExtras.trace("fixture unicodeTitle="+(title.contains("❤")||title.contains("💖"))+" unicodeBody="+(body.contains("💟")||body.contains("😂")));
         WatchExtras.trace("deliver slot="+appId+" clean="+!raw.equals(body));
-        if (!apps.containsKey(appId)) {
+        if (!apps.containsKey(appId) && !(watch5() && WatchSlots.reserved(appId))) {
             apps.put(appId,true);
             sendFramed("veryfit app register", VeryFitConstants.FRAMED_APP_REGISTRY,
                     VeryFitProtocol.appRegistry(VeryFitConstants.REGISTRY_ADD, appId));
@@ -1586,12 +1665,13 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
                     pages.add(body.substring(start,end));start=end;
                 }
                 if(start<body.length())pages.set(7,pages.get(7)+"…");
+                int pageSession = session;
                 for(int i=0;i<pages.size();i++){
                     final String part=pages.get(i);
                     final String heading=pages.size()==1?title:"("+(i+1)+"/"+pages.size()+") "+title;
                     nextPage=Math.max(now,nextPage);
                     waHandler.postAtTime(()->{
-                        if(getDevice().isInitialized())
+                        if(pageSession == session && getDevice().isInitialized())
                             sendFramed("WhatsApp",VeryFitConstants.FRAMED_NOTIFICATION,VeryFitProtocol.notification(wireId,appId,source,heading,part));
                     },nextPage);
                     nextPage+=850;
@@ -1764,6 +1844,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
     @Override
     public void onConnectionStateChange(android.bluetooth.BluetoothGatt gatt, int status, int newState) {
         if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) {
+            session++;
             expand.reset();
             WatchVoice.detach(this);
         }

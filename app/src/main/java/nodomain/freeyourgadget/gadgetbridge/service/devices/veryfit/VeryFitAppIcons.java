@@ -29,7 +29,6 @@ import java.util.Queue;
 import nodomain.freeyourgadget.gadgetbridge.devices.veryfit.VeryFitConstants;
 import nodomain.freeyourgadget.gadgetbridge.devices.veryfit.VeryFitPacker;
 import nodomain.freeyourgadget.gadgetbridge.devices.veryfit.VeryFitPicture;
-import nodomain.freeyourgadget.gadgetbridge.util.BitmapUtil;
 import nodomain.freeyourgadget.gadgetbridge.util.GB;
 import nodomain.freeyourgadget.gadgetbridge.util.NotificationUtils;
 
@@ -53,13 +52,21 @@ class VeryFitAppIcons {
     private java.util.function.Consumer<Boolean> result;
 
     synchronized boolean special(String name, Bitmap bitmap, java.util.function.Consumer<Boolean> callback) {
+        return start(name, bitmap, callback, false);
+    }
+
+    synchronized boolean photo(WatchPhotoSlots.Choice choice, Bitmap bitmap, java.util.function.Consumer<Boolean> callback) {
+        return start(choice.name(), bitmap, callback, choice.overwrite());
+    }
+
+    private boolean start(String name, Bitmap bitmap, java.util.function.Consumer<Boolean> callback, boolean overwrite) {
         if(current!=null)return false;
         current=name;
         source="com.whatsapp";
         preview=bitmap;
         writing=false;
         result=callback;
-        support.queryAppIcon(VeryFitSupport.appId(current));
+        support.queryAppIcon(VeryFitSupport.appId(current), overwrite);
         return true;
     }
 

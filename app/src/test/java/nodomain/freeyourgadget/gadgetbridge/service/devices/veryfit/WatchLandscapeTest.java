@@ -248,8 +248,8 @@ public class WatchLandscapeTest {
                 android.graphics.Bitmap.Config.ARGB_8888);
         NotificationSpec fixture = new NotificationSpec(91);
         int icon = WatchSlots.id(17);
-        when(support.repostIcon(same(bitmap))).thenReturn(icon);
-        int wire = local.register(fixture, bitmap, true, WatchMedia.demoGroup(context).photos().get(1).key);
+        when(support.canRepostIcon(icon)).thenReturn(true);
+        int wire = local.register(fixture, bitmap, true, WatchMedia.demoGroup(context).photos().get(1).key, icon);
         assertTrue(wire < 0);
         replies.onPick(pick(wire, 2));
         main.idle();
@@ -334,6 +334,26 @@ public class WatchLandscapeTest {
         verify(support, never()).trialSend(any(), anyInt());
         verify(support, never()).trialDelete();
         assertFalse(trial.busy());
+    }
+
+    @Test public void counterRollbackCannotReplaceAnExistingPhoto() {
+        DevicePrefs prefs = mock(DevicePrefs.class);
+        when(support.getDevicePrefs()).thenReturn(prefs);
+        var state = context.getSharedPreferences("rollback", 0);
+        when(prefs.getPreferences()).thenReturn(state);
+        when(support.writeExpandReplies(anyList())).thenReturn(true);
+        WatchExpand local = new WatchExpand(support, trial, Runnable::run);
+        assertTrue(local.sync(java.util.List.of(), true));
+        var first = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888);
+        var other = android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888);
+        int wire = local.register(new NotificationSpec(61), first, true, null, WatchSlots.id(15));
+        assertTrue(wire < 0);
+        state.edit().putInt("watch5_expand_counter", 0).commit();
+        assertEquals(0, local.register(new NotificationSpec(62), other, true, null, WatchSlots.id(16)));
+        var history = WatchPhotoHistory.forDevice("synthetic", 1);
+        assertEquals(1, history.size());
+        assertSame(first, history.lookup(wire, 1).image().bitmap());
+        assertEquals(WatchSlots.id(15), history.lookup(wire, 1).image().icon());
     }
 
     @Test public void pinnedSlotNeverDispatchesEvenForLiveChatOrAfterChangingPreferences() {

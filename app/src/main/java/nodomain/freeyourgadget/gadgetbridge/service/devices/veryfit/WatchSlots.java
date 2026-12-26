@@ -7,7 +7,7 @@ final class WatchSlots {
     // Entries 0..13 belong to v5/v6. Registry count is an unsigned byte.
     static final int FIRST=14, END=255;
     static int next(int cursor,java.util.Set<Integer> registry,java.util.Set<String> pinned,int logo){
-        if(registry.size()>=254)return -1;
+        if(registry.size()>=WatchPhotoSlots.MAX_LIST)return -1;
         for(int k=0;k<END-FIRST;k++){
             int i=FIRST+Math.floorMod(cursor-FIRST+k,END-FIRST);
             int n=id(i);

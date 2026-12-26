@@ -13,12 +13,15 @@ import java.util.concurrent.*;
 
 /** Short-lived handoff from the listener to the service in the same process. No disk photo cache. */
 public final class WatchMedia {
-    private static final Map<Integer,Batch> items = new LinkedHashMap<>();
+    private record Handoff(int id, String notice) {
+        @Override public String toString() { return "photo handoff"; }
+    }
+    private static final Map<Handoff,Batch> items = new LinkedHashMap<>();
     private static final ThreadPoolExecutor io = new ThreadPoolExecutor(0, 1, 15, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(4));
     private final Object input;
     private final boolean local;
-    record Key(long timestamp, String sender, Uri uri) {
+    record Key(long timestamp, String sender, Uri uri, String notice) {
         @Override public String toString() { return "photo"; }
     }
 
@@ -34,6 +37,10 @@ public final class WatchMedia {
     // Only explicit attachments of current incoming messages. Never infer an older picture
     // from a caption, historic messages, a large icon, the summary text or a filesystem path.
     static Batch grouped(Notification n, boolean demo) {
+        return grouped(n, demo, null);
+    }
+
+    static Batch grouped(Notification n, boolean demo, String notice) {
         if (Build.VERSION.SDK_INT < 33 || n.visibility == Notification.VISIBILITY_SECRET || n.extras == null)
             return null;
         NotificationCompat.MessagingStyle style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n);
@@ -51,7 +58,7 @@ public final class WatchMedia {
                     uri.getAuthority().contains("@") || ambiguous.contains(uri)) continue;
             String sender = message.getPerson().getName().toString().trim();
             if (sender.isEmpty()) continue;
-            Key key = new Key(message.getTimestamp(), sender, uri);
+            Key key = new Key(message.getTimestamp(), sender, uri, notice);
             WatchMedia prior = distinct.get(uri);
             if (prior != null && !key.equals(prior.key)) {
                 distinct.remove(uri);
@@ -132,7 +139,8 @@ public final class WatchMedia {
         try { return attachment(n)!=null; } catch (RuntimeException ignored) { return false; }
     }
 
-    public static boolean collect(Context context, Notification n, int id, boolean test) {
+    public static boolean collect(Context context, Notification n, int id, String notice, boolean test) {
+        if (!test && (notice == null || notice.isEmpty())) return false;
         try {
             Object data = attachment(n);
             NotificationCompat.MessagingStyle style=NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n);
@@ -144,7 +152,7 @@ public final class WatchMedia {
                     +" incoming="+(last.getPerson()!=null));
             }
             boolean enabled = test || WatchExtras.prefs(context).getBoolean("v5Photos",false);
-            Batch group = enabled && !test && WatchExpand.collectGroups() ? grouped(n, false) : null;
+            Batch group = enabled && !test && WatchExpand.collectGroups() ? grouped(n, false, notice) : null;
             boolean available = group == null ? data != null : !group.photos().isEmpty();
             WatchExtras.trace("image test="+test+" style="+n.extras.containsKey(Notification.EXTRA_MESSAGES)
                     +" big="+n.extras.containsKey(Notification.EXTRA_PICTURE)
@@ -158,11 +166,14 @@ public final class WatchMedia {
             }
             if (!enabled || !available) return false;
             Batch batch = group != null ? group : new Batch(new WatchMedia(data,test), Collections.emptyList(), false, true);
+            Handoff handoff = new Handoff(id, notice);
             synchronized(items) {
                 if (items.size()>=ExpandSlots.LIMIT) items.remove(items.keySet().iterator().next());
-                items.put(id,batch);
+                items.put(handoff, batch);
             }
-            Sound.h.postDelayed(()->take(id),12000);
+            Sound.h.postDelayed(() -> {
+                synchronized (items) { items.remove(handoff, batch); }
+            }, 12000);
             return true;
         } catch (RuntimeException e) { WatchExtras.trace("image unreadable"); return false; }
     }
@@ -172,21 +183,27 @@ public final class WatchMedia {
     private static final ArrayDeque<Bitmap> cache=new ArrayDeque<>();
     private static int bytes;
     private static synchronized Bitmap intern(Bitmap b){
-        if(b==null)return null;
+        if (b == null) return null;
+        // A mutable notification bitmap must not change under an existing icon or wire ID.
+        if (b.isMutable()) b = b.copy(Bitmap.Config.ARGB_8888, false);
+        if (b == null) return null;
         int size=b.getAllocationByteCount();
         if(size>262144)return b;
         for(Bitmap old:cache)if(old.sameAs(b))return old;
         while(!cache.isEmpty() && (cache.size()>=6 || bytes+size>1048576))
             bytes-=cache.removeFirst().getAllocationByteCount();
         cache.addLast(b);bytes+=size;
-        Sound.h.postDelayed(()->expire(b),60000);
+        Bitmap cached = b;
+        Sound.h.postDelayed(()->expire(cached),60000);
         return b;
     }
     private static synchronized void expire(Bitmap b){
         if(cache.remove(b))bytes-=b.getAllocationByteCount();
     }
 
-    static Batch take(int id) { synchronized(items) { return items.remove(id); } }
+    static Batch take(int id, String notice) {
+        synchronized (items) { return items.remove(new Handoff(id, notice)); }
+    }
 
     void read(Context context, java.util.function.Consumer<Bitmap> callback) {
         try {

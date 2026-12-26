@@ -77,6 +77,11 @@ final class ExpandSlots<T> {
         return false;
     }
 
+    synchronized void forEachImage(java.util.function.Consumer<T> visit, long now) {
+        prune(now);
+        for (Entry<T> entry : entries.values()) visit.accept(entry.image());
+    }
+
     synchronized int size(long now) {
         prune(now);
         return entries.size();

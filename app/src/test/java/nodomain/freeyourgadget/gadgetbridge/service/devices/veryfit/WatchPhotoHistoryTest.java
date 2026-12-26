@@ -132,4 +132,29 @@ public class WatchPhotoHistoryTest {
         assertTrue(queue.isEmpty());
         assertNull(queue.finish());
     }
+
+    @Test public void identicalMetadataInDifferentConversationsCannotCrossTheHandoffOrHistory() {
+        add(12345, "content://test/shared", "image/jpeg", sender);
+        Notification n = build();
+        var a = WatchMedia.grouped(n, false, "notice-A").photos().get(0);
+        var b = WatchMedia.grouped(n, false, "notice-B").photos().get(0);
+        assertNotEquals(a.key, b.key);
+        assertTrue(WatchMedia.collect(context, n, 41, "notice-A", true));
+        assertNull(WatchMedia.take(41, "notice-B"));
+        assertNotNull(WatchMedia.take(41, "notice-A"));
+        assertNull(WatchMedia.take(41, "notice-A"));
+        var history = WatchPhotoHistory.forDevice("watch", 1);
+        int icon = WatchSlots.id(35);
+        var image = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+        history.remember(-1, 41, new WatchPhotoHistory.Photo(image, a.key, icon), true, ExpandSlots.TTL);
+        assertTrue(history.contains(a.key));
+        assertFalse(history.contains(b.key));
+        assertTrue(history.replaceNotice(-1, history.lookup(-1, 1), -2));
+        assertEquals(java.util.Set.of(icon), WatchPhotoHistory.protectedIcons("watch"));
+        assertTrue(WatchPhotoHistory.protectedIcons("other").isEmpty());
+        assertEquals(icon, WatchPhotoHistory.forDevice("watch", 1).lookup(-2, 1).image().icon());
+        history.forget(41);
+        assertTrue(WatchPhotoHistory.protectedIcons("watch").isEmpty());
+        assertNull(history.lookup(-2, 1));
+    }
 }

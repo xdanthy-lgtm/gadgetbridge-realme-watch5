@@ -4,6 +4,7 @@ package nodomain.freeyourgadget.gadgetbridge.service.devices.veryfit;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothClass;
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothHeadset;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
@@ -23,6 +24,7 @@ final class VoiceProfiles extends BroadcastReceiver implements BluetoothProfile.
     private final BluetoothDevice device;
     private String sdp, hfp = "?", a2dp = "?", decoders = "";
     private boolean registered, result;
+    private String hfpAudio = "?";
     private final Context context;
 
     private VoiceProfiles(Context context, String address) {
@@ -136,6 +138,10 @@ final class VoiceProfiles extends BroadcastReceiver implements BluetoothProfile.
             String state = String.valueOf(proxy.getConnectionState(device));
             if (profile == BluetoothProfile.HEADSET) {
                 hfp = state;
+                if (proxy instanceof BluetoothHeadset headset) {
+                    try { hfpAudio = String.valueOf(headset.isAudioConnected(device)); }
+                    catch (RuntimeException ignored) { /* Do not treat an unavailable field as disconnected. */ }
+                }
                 try { hfp += " (total=" + proxy.getConnectedDevices().size() + ")"; }
                 catch (RuntimeException ignored) { /* Individual state remains useful. */ }
             }
@@ -162,7 +168,16 @@ final class VoiceProfiles extends BroadcastReceiver implements BluetoothProfile.
             }
             boolean available = VoiceDevices.scan(VoiceRoute.TRACK_FIRST, device.getAddress(),
                     manager.getAvailableCommunicationDevices(), outputs).device() != null;
+            String selected = "?";
+            try {
+                AudioDeviceInfo route = manager.getCommunicationDevice();
+                if (route != null && (!VoiceDevices.needsLookup(route) || route.getType() != AudioDeviceInfo.TYPE_BLUETOOTH_SCO)) {
+                    selected = String.valueOf(VoiceDevices.matches(VoiceRoute.TRACK_FIRST,
+                            device.getAddress(), route, outputs));
+                }
+            } catch (RuntimeException ignored) { /* Keep the rest of the passive report. */ }
             String text = sdp + " · Clase reloj " + watchClass() + "\nPerfiles HFP " + hfp + " · A2DP " + a2dp +
+                    "\nCanal HFP " + hfpAudio + " · SCO del reloj seleccionado " + selected +
                     "\nSalidas SCO " + sco + " · A2DP " + stereo + " · SCO seleccionable " + available + decoders;
             WatchExtras.profileStatus(text);
             WatchExtras.trace("v9 " + text.replace('\n', ' '));

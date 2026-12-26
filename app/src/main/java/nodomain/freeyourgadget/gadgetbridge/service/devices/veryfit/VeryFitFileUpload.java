@@ -122,7 +122,8 @@ class VeryFitFileUpload {
                 }
                 break;
             case VeryFitConstants.FILE_END:
-                finish(true);
+                // A delayed completion from another upload cannot confirm an unsent image.
+                if (type != VeryFitConstants.FILE_ICON_TYPE || sent == data.length) finish(true);
                 break;
             default:
                 LOG.debug("Unhandled file channel answer {}", Integer.toHexString(value[1] & 0xff));

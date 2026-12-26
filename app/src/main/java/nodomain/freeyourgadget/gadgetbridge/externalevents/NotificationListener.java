@@ -661,7 +661,7 @@ public class NotificationListener extends NotificationListenerService {
             notificationSpec.setChannelId("watch5_fixture_"+fixture);
         }
         if (photoSummary) notificationSpec.setAttachedActions(null);
-        if (WatchMedia.collect(this,notification,notificationSpec.getId(),fixture!=0)) {
+        if (WatchMedia.collect(this, notification, notificationSpec.getId(), notificationSpec.getKey(), fixture != 0)) {
             if(StringUtils.isBlank(notificationSpec.getBody()))notificationSpec.setBody("Fotografía recibida");
             lastPictureNotificationTime = notificationSpec.getWhen();
         } else if (photoSummary) return;

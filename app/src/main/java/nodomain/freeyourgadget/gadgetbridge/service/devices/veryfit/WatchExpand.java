@@ -188,20 +188,18 @@ final class WatchExpand {
                 && trial.prefs().getBoolean("v5Photos", false)));
     }
 
-    /** Register only after the exact thumbnail has been acknowledged. Return zero for normal delivery. */
-    int register(NotificationSpec spec, Bitmap bitmap, boolean demo) {
-        return register(spec, bitmap, demo, null);
-    }
-
-    int register(NotificationSpec spec, Bitmap bitmap, boolean demo, WatchMedia.Key key) {
+    /** The notice binds to the confirmed photo or the neutral app logo, never to a pending ID. */
+    int register(NotificationSpec spec, Bitmap bitmap, boolean demo, WatchMedia.Key key, int icon) {
         WatchPhotoHistory history = images;
         if (history == null || bitmap == null || spec.getId() <= 0 || !allowed(demo) || history.contains(key)) return 0;
         if (!demo && key != null && skip(key)) return 0;
         if (!demo && (!"com.whatsapp".equals(spec.getSourceAppId()) || spec.getKey() == null ||
                 spec.getBody() == null || spec.getBody().isEmpty())) return 0;
         int wire = nextWire();
-        if (wire == 0) return 0;
-        history.remember(wire, spec.getId(), new Photo(bitmap, key), demo, hours() * 3600000L);
+        // Preferences can be restored while a previous session's in-memory history survives.
+        // Fail closed rather than replacing a live original or its "Volver a ver" alias.
+        if (wire == 0 || history.lookup(wire, pinned()) != null) return 0;
+        history.remember(wire, spec.getId(), new Photo(bitmap, key, icon), demo, hours() * 3600000L);
         WatchExtras.trace("expand register count=" + history.size());
         return wire;
     }
@@ -257,8 +255,8 @@ final class WatchExpand {
         if (ticket != generation || history != images || !trial.prefs().getBoolean(REPOST, false)
                 || !allowed(entry.demo()) || trial.busy() || trial.prefs().contains(trial.key)
                 || !history.valid(wire, entry)) return;
-        int icon = host.repostIcon(entry.image().bitmap());
-        if (!WatchSlots.reserved(icon)) {
+        int icon = entry.image().icon();
+        if (!host.canRepostIcon(icon)) {
             WatchExtras.trace("expand repost skipped unavailable icon or busy");
             return;
         }

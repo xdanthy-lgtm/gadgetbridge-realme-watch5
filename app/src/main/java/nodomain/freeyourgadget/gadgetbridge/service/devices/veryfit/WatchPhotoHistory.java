@@ -8,7 +8,17 @@ import android.os.SystemClock;
 
 /** Process memory only. No Context, Bluetooth service, intent or Android notification is retained. */
 final class WatchPhotoHistory {
-    record Photo(Bitmap bitmap, WatchMedia.Key key) {}
+    record Photo(Bitmap bitmap, WatchMedia.Key key, int icon) {
+        Photo(Bitmap bitmap, WatchMedia.Key key) { this(bitmap, key, 0); }
+    }
+
+    static synchronized java.util.Set<Integer> protectedIcons(String address) {
+        java.util.Set<Integer> icons = new java.util.HashSet<>();
+        if (active != null && address != null && address.equals(active.address)) {
+            active.images.forEachImage(photo -> icons.add(photo.icon()), SystemClock.elapsedRealtime());
+        }
+        return icons;
+    }
 
     private static WatchPhotoHistory active;
     private static final Handler timer = new Handler(Looper.getMainLooper());
