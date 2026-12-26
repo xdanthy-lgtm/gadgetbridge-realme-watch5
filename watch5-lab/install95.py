@@ -56,10 +56,14 @@ def build():
 
 def signature(signer, path):
     info = run(signer, "verify", "--print-certs", path)
-    values = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$", info, re.M)
-    if not values:
+    # Build Tools 37 labels the signer "V2 Signer:" instead of "Signer #1".
+    # Reject partial results if any signer has an unrecognized digest line.
+    lines = [line for line in info.splitlines() if "certificate SHA-256 digest:" in line]
+    pattern = re.compile(r"(?:Signer #\d+|V2 Signer:) certificate SHA-256 digest: ([0-9a-fA-F]{64})")
+    matches = [pattern.fullmatch(line) for line in lines]
+    if not matches or not all(matches):
         raise RuntimeError("Certificado no verificable")
-    return {value.lower() for value in values}
+    return {match.group(1).lower() for match in matches}
 
 
 def install(apk):
