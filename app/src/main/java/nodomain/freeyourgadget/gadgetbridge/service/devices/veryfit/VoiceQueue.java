@@ -39,6 +39,8 @@ final class VoiceQueue {
     synchronized boolean invited(long now) { return now < invite; }
     long remaining(long now) { return Math.max(0, controls - now); }
     boolean active(long now) { return now < controls; }
+    // Also true between the deadline and the callback returning the display to music.
+    boolean ownsDisplay() { return controls != 0; }
 
     synchronized void arm(long now) {
         invite = 0;

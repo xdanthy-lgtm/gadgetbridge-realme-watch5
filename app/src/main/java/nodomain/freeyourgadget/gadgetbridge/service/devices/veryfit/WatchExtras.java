@@ -142,10 +142,11 @@ public final class WatchExtras extends Activity {
   button("Limpiar exclusivamente la carátula temporal de prueba",WatchTrial::clean);
  }
  private void audioPanel(){
-  text("Versión 9.3 · Solo tonos sintéticos. El audio privado está bloqueado.");
+  text("Versión 9.4 · Solo tonos sintéticos. El audio privado está bloqueado.");
   text("Espera la confirmación del usuario antes de pulsar Play. Si oyes el Pixel, detén la prueba.");
   for(VoiceRoute route:VoiceRoute.values())button("Elegir "+route.label,()->voice(v->v.route(route)));
   profileView=new TextView(this);box.addView(profileView);
+  button("Ver perfiles en reposo · sin sonido ni búsqueda",()->voice(WatchVoice::cachedProfiles));
   button("Consultar SDP y perfiles del reloj",()->voice(WatchVoice::profiles));
   button("Comprobar ruta con silencio · 5 s",()->voice(WatchVoice::probe));
   text("Si aparece Esperando SCO, tienes 25 segundos para elegir el reloj vinculado en Bluetooth. Vuelve aquí sin cambiar ajustes ni emparejar.");

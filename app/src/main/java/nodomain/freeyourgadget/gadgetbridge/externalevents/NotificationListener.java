@@ -375,6 +375,8 @@ public class NotificationListener extends NotificationListenerService {
             if (sbn.getNotification().extras.containsKey(android.app.Notification.EXTRA_MEDIA_SESSION)) handleMediaSessionNotification(sbn);
             return;
         }
+        // Yield our own audio even when forwarding VoIP notifications is disabled.
+        WatchVoice.yieldForCall(sbn.getPackageName(), sbn.getNotification());
         WatchExtras.trace("posted group="+((sbn.getNotification().flags & android.app.Notification.FLAG_GROUP_SUMMARY)!=0));
         if ((sbn.getNotification().flags & android.app.Notification.FLAG_GROUP_SUMMARY) != 0 && sbn.getNotification().extras.getParcelableArray(android.app.Notification.EXTRA_MESSAGES)==null) {WatchExtras.trace("drop0");return;}
 

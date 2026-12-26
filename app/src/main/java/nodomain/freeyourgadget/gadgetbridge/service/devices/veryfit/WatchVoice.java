@@ -77,9 +77,29 @@ public final class WatchVoice {
 
     static void interrupt(VeryFitSupport host) {
         WatchVoice v = current;
-        if (v != null && v.host == host) main.postAtFrontOfQueue(() -> {
-            if (current == v) v.leave("Interrupción de comunicación");
-        });
+        if (v != null && v.host == host) v.interruptAudio();
+    }
+
+    /** Only inspect classification. Never access a caller, action or reply intent. */
+    public static void yieldForCall(String pkg, Notification notice) {
+        WatchVoice v = current;
+        if (v == null || Build.VERSION.SDK_INT < 33 || !"com.whatsapp".equals(pkg)) return;
+        if (Notification.CATEGORY_CALL.equals(notice.category)
+                || (notice.extras != null && Notification.CallStyle.class.getName().equals(
+                        notice.extras.getString(Notification.EXTRA_TEMPLATE)))) {
+            v.interruptAudio();
+        }
+    }
+
+    private void interruptAudio() {
+        if (Looper.myLooper() != main.getLooper()) {
+            main.postAtFrontOfQueue(this::interruptAudio);
+            return;
+        }
+        if (current != this || !alive) return;
+        if (verifiedAddress == null && output == null && decoding == null && !queue.ownsDisplay()) return;
+        verifiedAddress = null;
+        leave("Interrupción de comunicación · repite el silencio antes de reproducir");
     }
 
     /** Called by the notification listener after its filters. Do not open anything until
@@ -149,6 +169,8 @@ public final class WatchVoice {
         return null;
     }
 
+    void cachedProfiles() { VoiceProfiles.snapshot(context, host.callAddress()); }
+
     void profiles() { VoiceProfiles.query(context, host.callAddress()); }
 
     void limit(int value) {
@@ -167,9 +189,17 @@ public final class WatchVoice {
             status("Finaliza primero el modo de notas de la carpeta");
             return false;
         }
-        if (output == null && context.getSystemService(AudioManager.class).isMusicActive()) {
-            status("Música activa · mando sin cambios");
-            return false;
+        if (output == null) {
+            AudioManager audio = context.getSystemService(AudioManager.class);
+            if (audio == null || audio.getMode() != AudioManager.MODE_NORMAL) {
+                verifiedAddress = null;
+                status("Comunicación en curso o audio no disponible");
+                return false;
+            }
+            if (audio.isMusicActive()) {
+                status("Música activa · mando sin cambios");
+                return false;
+            }
         }
         return connected();
     }
@@ -362,7 +392,7 @@ public final class WatchVoice {
     }
 
     private void leave(String reason) {
-        boolean restore = queue.selected() != null;
+        boolean restore = queue.ownsDisplay();
         queue.leave();
         main.removeCallbacks(expire);
         pause(reason);

@@ -2,6 +2,7 @@
 package nodomain.freeyourgadget.gadgetbridge.service.devices.veryfit;
 
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothClass;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
@@ -32,7 +33,11 @@ final class VoiceProfiles extends BroadcastReceiver implements BluetoothProfile.
 
     /** Read existing Android profile state only, without initiating SDP or a connection. */
     static void snapshot(Context context, String address) {
-        if (active != null || !BluetoothAdapter.checkBluetoothAddress(address)) return;
+        if (active != null) return;
+        if (!BluetoothAdapter.checkBluetoothAddress(address)) {
+            WatchExtras.profileStatus("Sin dirección de llamadas conocida");
+            return;
+        }
         try {
             VoiceProfiles scan = new VoiceProfiles(context, address);
             active = scan;
@@ -92,6 +97,14 @@ final class VoiceProfiles extends BroadcastReceiver implements BluetoothProfile.
         show();
     }
 
+    private String watchClass() {
+        try {
+            BluetoothClass type = device.getBluetoothClass();
+            if (type != null) return String.valueOf(type.getDeviceClass() == BluetoothClass.Device.WEARABLE_WRIST_WATCH);
+        } catch (RuntimeException ignored) { /* The profile may still be readable. */ }
+        return "?";
+    }
+
     static String describe(ParcelUuid[] ids) {
         if (ids == null || ids.length == 0) return "sin datos";
         boolean source = false, spp = false, sink = false, hands = false, headset = false;
@@ -149,7 +162,7 @@ final class VoiceProfiles extends BroadcastReceiver implements BluetoothProfile.
             }
             boolean available = VoiceDevices.scan(VoiceRoute.TRACK_FIRST, device.getAddress(),
                     manager.getAvailableCommunicationDevices(), outputs).device() != null;
-            String text = sdp + "\nPerfiles HFP " + hfp + " · A2DP " + a2dp +
+            String text = sdp + " · Clase reloj " + watchClass() + "\nPerfiles HFP " + hfp + " · A2DP " + a2dp +
                     "\nSalidas SCO " + sco + " · A2DP " + stereo + " · SCO seleccionable " + available + decoders;
             WatchExtras.profileStatus(text);
             WatchExtras.trace("v9 " + text.replace('\n', ' '));

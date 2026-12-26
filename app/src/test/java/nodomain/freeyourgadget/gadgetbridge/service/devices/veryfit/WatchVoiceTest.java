@@ -450,6 +450,32 @@ public class WatchVoiceTest {
         output.stop("cancel");
     }
 
+    @Test public void cachedInspectionDoesNotStartDiscoveryOrAcquireAudio() {
+        Context app = mock(Context.class);
+        var bluetooth = mock(android.bluetooth.BluetoothManager.class);
+        var adapter = mock(android.bluetooth.BluetoothAdapter.class);
+        var device = mock(android.bluetooth.BluetoothDevice.class);
+        AudioManager sound = mock(AudioManager.class);
+        String address = "10:11:22:33:44:55";
+        when(app.getSystemService(android.bluetooth.BluetoothManager.class)).thenReturn(bluetooth);
+        when(app.getSystemService(AudioManager.class)).thenReturn(sound);
+        when(bluetooth.getAdapter()).thenReturn(adapter);
+        when(adapter.getRemoteDevice(address)).thenReturn(device);
+        when(device.getAddress()).thenReturn(address);
+        when(sound.getDevices(AudioManager.GET_DEVICES_OUTPUTS)).thenReturn(new AudioDeviceInfo[0]);
+        when(sound.getAvailableCommunicationDevices()).thenReturn(java.util.List.of());
+        VoiceProfiles.snapshot(app, address);
+        shadowOf(Looper.getMainLooper()).idleFor(5, java.util.concurrent.TimeUnit.SECONDS);
+        verify(device).getBluetoothClass();
+        verify(device).getUuids();
+        verify(device, never()).fetchUuidsWithSdp();
+        verify(adapter, never()).startDiscovery();
+        verify(sound).getAvailableCommunicationDevices();
+        verify(sound, never()).requestAudioFocus(any(android.media.AudioFocusRequest.class));
+        verify(sound, never()).setMode(anyInt());
+        verify(sound, never()).setCommunicationDevice(any());
+    }
+
     @Test public void sdpDistinguishesSourceFromSinkAndUnknown() {
         assertEquals("sin datos", VoiceProfiles.describe(null));
         assertTrue(VoiceProfiles.describe(new ParcelUuid[]{
@@ -507,6 +533,87 @@ public class WatchVoiceTest {
             assertFalse(WatchVoice.find(host, START));
         } finally {
             WatchExtras.prefs(context).edit().remove("voiceFind").apply();
+            WatchVoice.detach(host);
+            shadowOf(Looper.getMainLooper()).idle();
+        }
+    }
+
+    private VeryFitSupport attachAudio(Context app) {
+        VeryFitSupport host = mock(VeryFitSupport.class);
+        GBDevice device = mock(GBDevice.class);
+        when(host.getDevice()).thenReturn(device);
+        when(host.getContext()).thenReturn(app);
+        when(device.isInitialized()).thenReturn(true);
+        when(host.callAddress()).thenReturn("10:11:22:33:44:55");
+        WatchVoice.attach(host);
+        shadowOf(Looper.getMainLooper()).idle();
+        return host;
+    }
+
+    @Test public void classificationOnlyYieldsOwnedControlsAndInvalidatesPreviousSilence() {
+        VeryFitSupport host = attachAudio(context);
+        try {
+            WatchVoice v = WatchVoice.device();
+            v.received(note(5));
+            // Plain metadata only. No call, notification delivery, action or audio service.
+            Notification metadata = new Notification();
+            metadata.category = Notification.CATEGORY_CALL;
+            WatchVoice.yieldForCall("com.whatsapp", metadata);
+            verify(host, never()).restoreMusic();
+            v.arm();
+            org.robolectric.util.ReflectionHelpers.setField(v, "verifiedAddress", host.callAddress());
+            WatchVoice.yieldForCall("other", metadata);
+            metadata.category = Notification.CATEGORY_MESSAGE;
+            WatchVoice.yieldForCall("com.whatsapp", metadata);
+            assertTrue(WatchVoice.controls(host));
+            metadata.extras.putString(Notification.EXTRA_TEMPLATE, Notification.CallStyle.class.getName());
+            WatchVoice.yieldForCall("com.whatsapp", metadata);
+            assertFalse(WatchVoice.controls(host));
+            assertNull(org.robolectric.util.ReflectionHelpers.getField(v, "verifiedAddress"));
+            WatchVoice.interrupt(host);
+            shadowOf(Looper.getMainLooper()).idle();
+            verify(host, times(1)).restoreMusic();
+            v.arm();
+            assertTrue(WatchVoice.controls(host)); // The queue was preserved.
+        } finally {
+            WatchVoice.detach(host);
+            shadowOf(Looper.getMainLooper()).idle();
+        }
+    }
+
+    @Test public void interruptionReleasesMutedSelectorWithoutRetryOrChangingOtherRoutes() {
+        Context app = mock(Context.class);
+        AudioManager sound = mock(AudioManager.class);
+        when(app.getApplicationContext()).thenReturn(app);
+        when(app.getSharedPreferences(anyString(), anyInt())).thenReturn(WatchExtras.prefs(context));
+        when(app.getSystemService(AudioManager.class)).thenReturn(sound);
+        when(sound.requestAudioFocus(any(android.media.AudioFocusRequest.class)))
+                .thenReturn(AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+        when(sound.getMode()).thenReturn(AudioManager.MODE_NORMAL, AudioManager.MODE_NORMAL,
+                AudioManager.MODE_IN_COMMUNICATION);
+        when(sound.getAvailableCommunicationDevices()).thenReturn(java.util.List.of());
+        AudioTrack primer = mock(AudioTrack.class);
+        when(primer.write(any(byte[].class), eq(0), eq(32000))).thenReturn(32000);
+        VeryFitSupport host = attachAudio(app);
+        try (var builders = mockConstruction(AudioTrack.Builder.class,
+                withSettings().defaultAnswer(RETURNS_SELF), (builder,ctx) ->
+                        when(builder.build()).thenReturn(primer))) {
+            WatchVoice v = WatchVoice.device();
+            v.probe();
+            assertTrue(v.awaitingSelection());
+            Notification metadata = new Notification();
+            metadata.category = Notification.CATEGORY_CALL;
+            WatchVoice.yieldForCall("com.whatsapp", metadata);
+            assertFalse(WatchVoice.usingOutput());
+            shadowOf(Looper.getMainLooper()).idleFor(30, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(1, builders.constructed().size());
+            verify(primer).release();
+            verify(sound).abandonAudioFocusRequest(any());
+            verify(sound).setMode(AudioManager.MODE_NORMAL);
+            verify(sound, never()).setCommunicationDevice(any());
+            verify(sound, never()).clearCommunicationDevice();
+            verify(host, never()).restoreMusic();
+        } finally {
             WatchVoice.detach(host);
             shadowOf(Looper.getMainLooper()).idle();
         }
