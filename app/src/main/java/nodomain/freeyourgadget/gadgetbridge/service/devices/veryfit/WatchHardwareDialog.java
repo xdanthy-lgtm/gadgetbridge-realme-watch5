@@ -20,6 +20,8 @@ final class WatchHardwareDialog {
     private final WatchHardwareProbe probe;
     private final AlertDialog dialog;
     private final String previous;
+    private final WatchHardwareLocal local = new WatchHardwareLocal();
+    private WatchHardwareView view;
     private volatile boolean cancelled;
 
     static AlertDialog show(WatchExtras activity) {
@@ -45,17 +47,20 @@ final class WatchHardwareDialog {
         dialog = new AlertDialog.Builder(activity)
                 .setTitle("Hardware · solo lectura")
                 .setMessage(probe.info.report("Consultando los campos BLE disponibles…", previous))
+                .setNeutralButton("Ver datos locales", null)
                 .setNegativeButton("Cerrar", null)
                 .create();
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.setOnDismissListener(d -> {
             cancelled = true;
+            view.close();
             ui.removeCallbacksAndMessages(null);
         });
     }
 
     private void start() {
         dialog.show();
+        view = new WatchHardwareView(dialog, local, this::sameSession);
         TextView message = dialog.findViewById(android.R.id.message);
         if (message != null) message.setTextIsSelectable(true);
         if (!host.canReadHardware(probe)) {
@@ -64,7 +69,10 @@ final class WatchHardwareDialog {
         }
         // queue() does not connect or initialize. The same session must still be active on dispatch.
         final long deadline = SystemClock.elapsedRealtime() + 8000;
-        ui.postDelayed(() -> finish("BLE · tiempo agotado. Sin reintentos."), 8500);
+        ui.postDelayed(() -> {
+            local.clear();
+            finish("BLE · tiempo agotado. Sin reintentos.");
+        }, 8500);
         try {
             host.createTransactionBuilder("Watch 5 DIS")
                     .run(gatt -> {
@@ -72,7 +80,7 @@ final class WatchHardwareDialog {
                             ui.post(() -> finish("BLE · lectura cancelada."));
                             return true;
                         }
-                        String result = probe.read(gatt, () -> !cancelled && host.canReadHardware(probe), deadline);
+                        String result = probe.read(gatt, () -> !cancelled && host.canReadHardware(probe), deadline, local);
                         ui.post(() -> finish(result));
                         return true;
                     }).queue();
@@ -81,14 +89,20 @@ final class WatchHardwareDialog {
         }
     }
 
+    private boolean sameSession() {
+        return host.hardwareProbe() == probe && host.isConnected() && WatchTrial.currentSupport() == host;
+    }
+
     private void finish(String result) {
         if (cancelled || !dialog.isShowing()) return;
         cancelled = true;
         ui.removeCallbacksAndMessages(null);
-        if (host.hardwareProbe() != probe || !host.isConnected() || WatchTrial.currentSupport() != host) {
+        if (!sameSession()) {
+            view.close();
             dialog.setMessage("La conexión cambió. Se descartó la lectura.");
             return;
         }
         dialog.setMessage(probe.info.report(result, previous));
+        view.ready();
     }
 }

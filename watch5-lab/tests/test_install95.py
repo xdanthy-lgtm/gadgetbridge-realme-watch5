@@ -83,6 +83,21 @@ class LocalInstallTest(unittest.TestCase):
         self.assertEqual(self.attempt(*args), "270 instalada | firma coincidente")
         self.assertEqual(self.installs, [("install", "-r", APK)])
 
+    def test_private_view_keeps_previous_install_on_older_apk_or_signature_mismatch(self):
+        args = ("2026.12.0-watch5-v9.7", "271")
+        for key in ("badging", "version"):
+            self.responses[key] = self.responses[key].replace("269", "270").replace("v9.5", "v9.6")
+        with self.assertRaises(RuntimeError):
+            self.attempt(*args)
+        for key in ("badging", "version"):
+            self.responses[key] = self.responses[key].replace("270", "271").replace("v9.6", "v9.7")
+        with patch.dict(self.responses, new="b" * 64):
+            with self.assertRaises(RuntimeError):
+                self.attempt(*args)
+        self.assertFalse(self.installs)
+        self.assertEqual(self.attempt(*args), "271 instalada | firma coincidente")
+        self.assertEqual(self.installs, [("install", "-r", APK)])
+
     def test_no_retry_on_missing_version(self):
         self.responses["version"] = "versionCode=267"
         with self.assertRaises(RuntimeError):

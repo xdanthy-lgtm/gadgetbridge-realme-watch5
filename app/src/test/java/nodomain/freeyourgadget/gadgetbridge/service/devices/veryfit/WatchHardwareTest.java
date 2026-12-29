@@ -264,4 +264,58 @@ public class WatchHardwareTest {
         verify(link.gatt).readCharacteristic(model);
         verifyNoMoreInteractions(link.gatt);
     }
+
+    @Test public void privateLabelsStayOutOfReportAndUseSameTwoReads() {
+        Link link = new Link();
+        WatchHardwareLocal local = new WatchHardwareLocal();
+        BluetoothGattCharacteristic model = link.field(GattCharacteristic.CHARACTERISTIC_MODEL_NUMBER_STRING, 2);
+        BluetoothGattCharacteristic maker = link.field(GattCharacteristic.CHARACTERISTIC_MANUFACTURER_NAME_STRING, 2);
+        when(link.dis.getCharacteristics()).thenReturn(List.of(model, maker));
+        when(link.gatt.readCharacteristic(model)).thenAnswer(i -> link.probe.receive(link.gatt,
+                model, "Test Watch (Model 7)\0".getBytes(StandardCharsets.UTF_8), 0));
+        when(link.gatt.readCharacteristic(maker)).thenAnswer(i -> link.probe.receive(link.gatt,
+                maker, "Test 智能技术".getBytes(StandardCharsets.UTF_8), 0));
+        String report = info.report(link.probe.read(link.gatt, () -> true, Long.MAX_VALUE, local), null);
+        assertTrue(report.contains("omitido por privacidad"));
+        assertFalse(report.contains("Test Watch"));
+        assertFalse(report.contains("智能技术"));
+        String text = local.take();
+        assertTrue(text.contains("Test Watch (Model 7)"));
+        assertTrue(text.contains("Test 智能技术"));
+        assertNull(local.take());
+        local.accept(0x2a24, BASIC);
+        assertFalse(local.available());
+        verify(link.gatt).getServices();
+        verify(link.gatt).readCharacteristic(model);
+        verify(link.gatt).readCharacteristic(maker);
+        verifyNoMoreInteractions(link.gatt);
+    }
+
+    @Test public void privateViewBlocksIdentifiersAndOtherCharacteristics() {
+        for (String text : new String[]{"aa:bb:cc:dd:ee:ff", "AA-BB-CC-DD-EE-FF", "AABBCCDDEEFF",
+                "123456789", "SN 1234", "S/N abc", "Test\nWatch", "A\u202eB", "person@example.org"}) {
+            WatchHardwareLocal local = new WatchHardwareLocal();
+            local.accept(0x2a25, "Serial".getBytes(StandardCharsets.UTF_8));
+            assertFalse(local.available());
+            local.accept(0x2a29, text.getBytes(StandardCharsets.UTF_8));
+            assertTrue(local.take().contains("formato protegido"));
+        }
+        WatchHardwareLocal local = new WatchHardwareLocal();
+        local.accept(0x2a24, new byte[]{(byte) 0xff});
+        local.accept(0x2a29, new byte[97]);
+        String text = local.take();
+        assertTrue(text.contains("formato protegido"));
+        assertTrue(text.contains("valor largo oculto"));
+    }
+
+    @Test public void failedReadDoesNotPopulatePrivateView() {
+        Link link = new Link();
+        WatchHardwareLocal local = new WatchHardwareLocal();
+        BluetoothGattCharacteristic model = link.field(GattCharacteristic.CHARACTERISTIC_MODEL_NUMBER_STRING, 2);
+        when(link.dis.getCharacteristics()).thenReturn(List.of(model));
+        when(link.gatt.readCharacteristic(model)).thenAnswer(i ->
+                link.probe.receive(link.gatt, model, "invalid".getBytes(StandardCharsets.UTF_8), 5));
+        assertTrue(link.probe.read(link.gatt, () -> true, Long.MAX_VALUE, local).contains("rechazada"));
+        assertFalse(local.available());
+    }
 }

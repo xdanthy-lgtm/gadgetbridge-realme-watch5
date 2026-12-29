@@ -58,6 +58,7 @@ import nodomain.freeyourgadget.gadgetbridge.GBExceptionHandler;
 import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice.State;
+import nodomain.freeyourgadget.gadgetbridge.model.DeviceType;
 import nodomain.freeyourgadget.gadgetbridge.service.DeviceSupport;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.actions.RequestMtuAction;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.actions.WriteAction;
@@ -807,7 +808,11 @@ public final class BtLEQueue implements Thread.UncaughtExceptionHandler {
                                          @NonNull BluetoothGattCharacteristic characteristic,
                                          @NonNull byte[] value, int status) {
             if (LOG.isDebugEnabled()) {
-                String content = GB.hexdump(value);
+                // These two DIS labels may include identifying text even on a read-only query.
+                boolean localLabel = mGbDevice.getType() == DeviceType.REALME_WATCH_5
+                        && (GattCharacteristic.CHARACTERISTIC_MODEL_NUMBER_STRING.uuid.equals(characteristic.getUuid())
+                        || GattCharacteristic.CHARACTERISTIC_MANUFACTURER_NAME_STRING.uuid.equals(characteristic.getUuid()));
+                String content = localLabel ? "[private]" : GB.hexdump(value);
                 LOG.debug(
                         "onCharacteristicRead: {} {} <@ {}", BleNamesResolver.getStatusString(status),
                         characteristic.getUuid(), content

@@ -184,7 +184,7 @@ public final class WatchExtras extends Activity {
  public void onCreate(Bundle b){
   super.onCreate(b);getWindow().addFlags(8192);
   ScrollView sc=new ScrollView(this);box=new LinearLayout(this);box.setOrientation(1);box.setPadding(48,110,48,110);sc.addView(box);setContentView(sc);
-  text("Realme Watch 5  /  WhatsApp · v9.6 (270)");
+  text("Realme Watch 5  /  WhatsApp · v9.7 (271)");
   if(Build.VERSION.SDK_INT<33){text("Requiere Android 13 o posterior");return;}
   state=new TextView(this);state.setTextSize(18);box.addView(state);
   button("Consultar hardware · solo lectura",()->{

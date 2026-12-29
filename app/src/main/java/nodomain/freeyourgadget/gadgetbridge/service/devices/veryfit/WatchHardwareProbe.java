@@ -42,14 +42,16 @@ final class WatchHardwareProbe {
         final BluetoothGatt gatt;
         final BluetoothGattCharacteristic characteristic;
         final Field field;
+        final WatchHardwareLocal local;
         final CountDownLatch done = new CountDownLatch(1);
         String result;
         boolean failed;
 
-        Pending(BluetoothGatt gatt, BluetoothGattCharacteristic c, Field field) {
+        Pending(BluetoothGatt gatt, BluetoothGattCharacteristic c, Field field, WatchHardwareLocal local) {
             this.gatt = gatt;
             this.characteristic = c;
             this.field = field;
+            this.local = local;
         }
     }
 
@@ -70,6 +72,7 @@ final class WatchHardwareProbe {
         if (closed || p == null || p.gatt != gatt || p.characteristic != c || p.result != null) return false;
         p.failed = status != BluetoothGatt.GATT_SUCCESS;
         p.result = p.failed ? "lectura rechazada (" + status + ")" : WatchHardwareInfo.decode(p.field.id, data);
+        if (!p.failed && p.local != null) p.local.accept(p.field.id, data);
         p.done.countDown();
         return true;
     }
@@ -78,6 +81,10 @@ final class WatchHardwareProbe {
     // The regular queue waits indefinitely for a ReadAction. Use a bounded wait confined to
     // this single predicate, with no global abort, no retry and no extra transactions.
     String read(BluetoothGatt gatt, BooleanSupplier allowed, long deadline) {
+        return read(gatt, allowed, deadline, null);
+    }
+
+    String read(BluetoothGatt gatt, BooleanSupplier allowed, long deadline, WatchHardwareLocal local) {
         StringBuilder text = new StringBuilder("BLE · Device Information (180A)");
         try {
             if (closed || timedOut || !allowed.getAsBoolean()) return text + "\nLectura no disponible.";
@@ -109,7 +116,7 @@ final class WatchHardwareProbe {
                     text.append("sin propiedad de lectura");
                     continue;
                 }
-                Pending request = new Pending(gatt, found, field);
+                Pending request = new Pending(gatt, found, field, local);
                 synchronized (this) {
                     if (closed || timedOut || pending != null || !allowed.getAsBoolean()) return text + "cancelada";
                     pending = request;

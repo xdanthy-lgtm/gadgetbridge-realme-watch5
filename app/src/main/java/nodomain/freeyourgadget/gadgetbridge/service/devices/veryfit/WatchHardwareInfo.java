@@ -116,7 +116,7 @@ final class WatchHardwareInfo {
     }
 
     synchronized String report(String dis, String previous) {
-        return "Realme Watch 5 · v9.6 (270)\n\nVERYFIT · sesión actual\n" + basic
+        return "Realme Watch 5 · v9.7 (271)\n\nVERYFIT · sesión actual\n" + basic
                 + "\nSoC exacto y arquitectura · sin confirmar\nFirmware 02 EB · " + firmware
                 + "\n\n" + dis + "\n\nMEMORIA\nRAM y flash físicas · sin datos verificables\n"
                 + (memory == null ? historical(previous) : memory)
