@@ -116,6 +116,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
     private ByteArrayOutputStream pending;
     private int pendingLength;
     private byte[] pendingAuth;
+    private volatile WatchHardwareProbe hardware;
     private byte[] features;
     private byte[] featuresExtra;
     private byte[] limits;
@@ -137,6 +138,8 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
 
     @Override
     protected TransactionBuilder initializeDevice(@NonNull final TransactionBuilder builder) {
+        closeHardware();
+        if (watch5()) hardware = new WatchHardwareProbe();
         builder.setDeviceState(GBDevice.State.INITIALIZING);
         builder.requestMtu(TARGET_MTU);
         builder.notify(VeryFitConstants.UUID_CHARACTERISTIC_NOTIFY, true);
@@ -301,6 +304,8 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
             return;
         }
         if (packet.cmd == VeryFitConstants.FRAMED_WATCHFACE_LIST) {
+            final WatchHardwareProbe probe = hardware;
+            if (probe != null) probe.info.inventory(packet.payload, packet.crcValid && !packet.incomplete);
             handleWatchfaces(packet.payload);
             // Publish only after the BLE thread has rebuilt the inventory used by trialRoom.
             if(packet.crcValid)trial.list(packet.payload);
@@ -342,6 +347,11 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
     }
 
     private void handleQueryResponse(final VeryFitProtocol.Packet packet) {
+        final WatchHardwareProbe probe = hardware;
+        if (probe != null) {
+            probe.info.observe(packet.key, packet.payload);
+            if (packet.key == (VeryFitConstants.QUERY_DEVICE & 255)) return;
+        }
         switch ((byte) packet.key) {
             case VeryFitConstants.QUERY_FEATURES:
                 features = packet.payload;
@@ -1841,9 +1851,34 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
         }
     }
 
+    WatchHardwareProbe hardwareProbe() {
+        return hardware;
+    }
+
+    boolean canReadHardware(final WatchHardwareProbe probe) {
+        return probe != null && hardware == probe && WatchTrial.currentSupport() == this
+                && isConnected() && trialReady() && !trial.busy() && !healthSync.isRunning()
+                && !WatchVoice.usingOutput() && !trial.prefs().contains(trial.key);
+    }
+
+    private void closeHardware() {
+        final WatchHardwareProbe probe = hardware;
+        hardware = null;
+        if (probe != null) probe.close();
+    }
+
+    @Override
+    public boolean onCharacteristicRead(final BluetoothGatt gatt, final BluetoothGattCharacteristic characteristic,
+                                        final byte[] value, final int status) {
+        final WatchHardwareProbe probe = hardware;
+        if (probe != null && probe.receive(gatt, characteristic, value, status)) return true;
+        return super.onCharacteristicRead(gatt, characteristic, value, status);
+    }
+
     @Override
     public void onConnectionStateChange(android.bluetooth.BluetoothGatt gatt, int status, int newState) {
         if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) {
+            closeHardware();
             session++;
             expand.reset();
             WatchVoice.detach(this);
@@ -1853,6 +1888,7 @@ public class VeryFitSupport extends AbstractBTLESingleDeviceSupport {
 
     @Override
     public void dispose() {
+        closeHardware();
         session++;
         operation++;
         WatchVoice.detach(this);

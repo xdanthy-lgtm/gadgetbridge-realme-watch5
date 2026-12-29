@@ -48,11 +48,11 @@ class LocalInstallTest(unittest.TestCase):
             return self.responses["version"]
         self.fail("Unexpected command")
 
-    def attempt(self):
+    def attempt(self, *version):
         output = io.StringIO()
         with patch.dict(install.__globals__, run=self.command, sdk_tools=lambda: ("aapt", "signer")), \
                 patch("shutil.which", return_value="adb"), contextlib.redirect_stdout(output):
-            install(APK)
+            install(APK, *version)
         return output.getvalue().strip()
 
     def test_update_matches_and_reports_no_identifier(self):
@@ -68,6 +68,20 @@ class LocalInstallTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     self.attempt()
                 self.assertFalse(self.installs)
+
+    def test_hardware_build_requires_270_and_matching_signer(self):
+        args = ("2026.12.0-watch5-v9.6", "270")
+        with self.assertRaises(RuntimeError):
+            self.attempt(*args)
+        for key in ("badging", "version"):
+            self.responses[key] = self.responses[key].replace("269", "270").replace("v9.5", "v9.6")
+        self.responses["new"] = "b" * 64
+        with self.assertRaises(RuntimeError):
+            self.attempt(*args)
+        self.assertFalse(self.installs)
+        self.responses["new"] = self.responses["old"]
+        self.assertEqual(self.attempt(*args), "270 instalada | firma coincidente")
+        self.assertEqual(self.installs, [("install", "-r", APK)])
 
     def test_no_retry_on_missing_version(self):
         self.responses["version"] = "versionCode=267"

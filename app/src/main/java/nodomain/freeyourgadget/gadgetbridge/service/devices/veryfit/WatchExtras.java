@@ -46,6 +46,7 @@ public final class WatchExtras extends Activity {
  }
  static Runnable after;
  static long voiceUntil;
+ private android.app.AlertDialog hardwareDialog;
  TextView state;
  LinearLayout box;
  static SharedPreferences prefs(Context c){return c.getSharedPreferences("watch5local",0);}
@@ -99,7 +100,7 @@ public final class WatchExtras extends Activity {
   action.accept(support.expand);
  }
  private void photoPanel(){
-  text("Versión 9.5 · Respuesta rápida → Ampliar");
+  text("Fotos · Respuesta rápida → Ampliar");
   text("Prueba primero con el paisaje. Si el reloj muestra Ampliar, púlsalo en ese aviso. La carátula anterior se restaurará tras 15 segundos. Mantén Bluetooth conectado.");
   trialView=new TextView(this);trialView.setTextSize(16);trialView.setText(trialInfo);box.addView(trialView);
   button("Configurar Ampliar y probar con paisaje",()->new android.app.AlertDialog.Builder(this)
@@ -142,7 +143,7 @@ public final class WatchExtras extends Activity {
   button("Limpiar exclusivamente la carátula temporal de prueba",WatchTrial::clean);
  }
  private void audioPanel(){
-  text("Versión 9.5 · Solo tonos sintéticos. El audio privado está bloqueado.");
+  text("Audio · Solo tonos sintéticos. El audio privado está bloqueado.");
   text("Espera la confirmación del usuario antes de pulsar Play. Si oyes el Pixel, detén la prueba.");
   for(VoiceRoute route:VoiceRoute.values())button("Elegir "+route.label,()->voice(v->v.route(route)));
   profileView=new TextView(this);box.addView(profileView);
@@ -183,9 +184,12 @@ public final class WatchExtras extends Activity {
  public void onCreate(Bundle b){
   super.onCreate(b);getWindow().addFlags(8192);
   ScrollView sc=new ScrollView(this);box=new LinearLayout(this);box.setOrientation(1);box.setPadding(48,110,48,110);sc.addView(box);setContentView(sc);
-  text("Realme Watch 5  /  WhatsApp");
+  text("Realme Watch 5  /  WhatsApp · v9.6 (270)");
   if(Build.VERSION.SDK_INT<33){text("Requiere Android 13 o posterior");return;}
   state=new TextView(this);state.setTextSize(18);box.addView(state);
+  button("Consultar hardware · solo lectura",()->{
+   if(hardwareDialog==null || !hardwareDialog.isShowing())hardwareDialog=WatchHardwareDialog.show(this);
+  });
   button("Diagnóstico técnico durante 20 minutos",()->{deadline=SystemClock.elapsedRealtime()+1200000;trace("start");Sound.show("Diagnóstico activo");});
   button("Finalizar diagnóstico",()->{deadline=0;Sound.show("Diagnóstico detenido");});
   photoPanel();
@@ -252,7 +256,11 @@ public final class WatchExtras extends Activity {
  }
 
  public void onResume(){super.onResume();if(Build.VERSION.SDK_INT>=33){visible=this;voiceView.setText(voiceText);profileView.setText(profileText);trialView.setText(trialInfo);if(WatchVoice.PRIVATE_AUDIO){if(prefs(this).getBoolean("permanent",false))voiceUntil=Long.MAX_VALUE;Folder.scan(this);}refresh();}}
- public void onPause(){visible=null;super.onPause();}
+ public void onPause(){
+  if(hardwareDialog!=null){hardwareDialog.dismiss();hardwareDialog=null;}
+  visible=null;
+  super.onPause();
+ }
  public void onActivityResult(int req,int result,Intent data){
   super.onActivityResult(req,result,data);
   if(WatchVoice.PRIVATE_AUDIO&&req==7&&result==RESULT_OK&&data!=null&&Folder.valid(data.getData())){

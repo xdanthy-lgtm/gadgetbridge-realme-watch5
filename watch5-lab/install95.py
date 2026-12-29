@@ -66,10 +66,10 @@ def signature(signer, path):
     return {match.group(1).lower() for match in matches}
 
 
-def install(apk):
+def install(apk, version=VERSION, code=CODE):
     aapt, signer = sdk_tools()
     badging = run(aapt, "dump", "badging", apk)
-    expected = f"package: name='{PACKAGE}' versionCode='{CODE}' versionName='{VERSION}'"
+    expected = f"package: name='{PACKAGE}' versionCode='{code}' versionName='{version}'"
     if not badging.startswith(expected):
         raise RuntimeError("Paquete o compilación inesperados")
     signed = signature(signer, apk)
@@ -94,21 +94,25 @@ def install(apk):
     if "Success" not in run(*target, "install", "-r", apk).splitlines():
         raise RuntimeError("Android no confirmó la actualización")
     state = run(*target, "shell", "dumpsys", "package", PACKAGE)
-    if not re.search(r"\bversionCode=269\b", state) or not re.search(
-            r"(?m)^\s*versionName=" + re.escape(VERSION) + r"\s*$", state):
+    if not re.search(rf"\bversionCode={re.escape(code)}\b", state) or not re.search(
+            r"(?m)^\s*versionName=" + re.escape(version) + r"\s*$", state):
         raise RuntimeError("Instalación enviada. Versión pendiente de verificar")
-    print("269 instalada | firma coincidente")
+    print(f"{code} instalada | firma coincidente")
 
 
-if __name__ == "__main__":
+def main(version=VERSION, code=CODE):
     parser = argparse.ArgumentParser()
     parser.add_argument("--install", action="store_true")
     args = parser.parse_args()
     try:
         artifact = build()
         if args.install:
-            install(artifact)
+            install(artifact, version, code)
         else:
             print(artifact)
     except (OSError, RuntimeError) as error:
         sys.exit(str(error))
+
+
+if __name__ == "__main__":
+    main()

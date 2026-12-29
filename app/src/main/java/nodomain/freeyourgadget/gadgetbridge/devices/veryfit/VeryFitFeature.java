@@ -58,7 +58,11 @@ public enum VeryFitFeature {
         return table;
     }
 
+    public boolean isReportedIn(final byte[] data) {
+        return data != null && index < data.length;
+    }
+
     public boolean isSetIn(final byte[] data) {
-        return data != null && index < data.length && ((data[index] >> bit) & 1) != 0;
+        return isReportedIn(data) && ((data[index] >> bit) & 1) != 0;
     }
 }
