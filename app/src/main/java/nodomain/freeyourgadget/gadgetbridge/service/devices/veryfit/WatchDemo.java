@@ -24,6 +24,10 @@ public final class WatchDemo extends BroadcastReceiver {
         return value>=1&&value<=9 ? value : 0;
     }
     @Override public void onReceive(Context c,Intent i) {
+        if (WatchLeopard.ACTION.equals(i.getAction())) {
+            if (isOrderedBroadcast()) WatchLeopard.start(this, i.getStringExtra("request"));
+            return;
+        }
         if(RESPONSE.equals(i.getAction())){
             Bundle results=RemoteInput.getResultsFromIntent(i);
             boolean received=results!=null&&results.getCharSequence("local")!=null;

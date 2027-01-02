@@ -17,6 +17,8 @@ final class WatchHardwareInfo {
 
     private String basic = "02 01 · sin respuesta en esta conexión";
     private String firmware = UNKNOWN;
+    private String productPlatform;
+    private int firmwareBytes;
     private String memory;
     private String base = UNKNOWN;
     private String extra = UNKNOWN;
@@ -32,7 +34,8 @@ final class WatchHardwareInfo {
 
     // IDOGetDeviceInfoOnly.md, protocol_device_info. Offsets EXCLUDE the 02 01 header.
     // The platform code identifies a family, never a specific CPU or memory configuration.
-    private static String device(byte[] p) {
+    private String device(byte[] p) {
+        productPlatform = null;
         if ((p.length != 17 && p.length != 18) || u16(p, 0) == 0 || u16(p, 0) == 0xffff
                 || (p[3] & 255) > 1 || (p[4] & 255) > 3 || (p[5] & 255) > 100
                 || (p[6] & 255) > 1 || (p[7] & 255) > 1 || (p[8] & 255) > 1
@@ -40,6 +43,7 @@ final class WatchHardwareInfo {
             return "02 01 · formato no verificado (" + p.length + " bytes de datos)";
         }
         int platform = p[10] & 255;
+        productPlatform = u16(p, 0) + "_" + platform;
         String family = switch (platform) {
             case 0 -> "indeterminado (Nordic o campo vacío)";
             case 10 -> "Realtek 8762x";
@@ -77,8 +81,11 @@ final class WatchHardwareInfo {
     synchronized void observe(int key, byte[] data) {
         switch ((byte) key) {
             case VeryFitConstants.QUERY_DEVICE -> basic = device(data);
-            case VeryFitConstants.QUERY_FIRMWARE -> firmware = data.length < 3 ? UNKNOWN :
-                    (data[0] & 255) + "." + (data[1] & 255) + "." + (data[2] & 255);
+            case VeryFitConstants.QUERY_FIRMWARE -> {
+                firmwareBytes = data.length;
+                firmware = data.length < 3 ? UNKNOWN :
+                        (data[0] & 255) + "." + (data[1] & 255) + "." + (data[2] & 255);
+            }
             case VeryFitConstants.QUERY_FEATURES -> base =
                     (data.length >= 2 ? "Alarmas · " + (data[1] & 255) + "\n" : "")
                             + "Tabla 02 02 · " + features(data, VeryFitFeature.Table.BASE);
@@ -87,6 +94,12 @@ final class WatchHardwareInfo {
             case VeryFitConstants.QUERY_LIMITS -> limits =
                     data.length < 2 ? UNKNOWN : String.valueOf(u16(data, 0));
         }
+    }
+
+    // Only the sanitized fields observed in this connection. Length excludes the 02 EB header.
+    synchronized String leopardIdentity() {
+        if (productPlatform == null || firmwareBytes < 3 || firmwareBytes > 510) return null;
+        return productPlatform + "_" + firmware + "_" + firmwareBytes;
     }
 
     synchronized void inventory(byte[] data, boolean valid) {
@@ -116,7 +129,7 @@ final class WatchHardwareInfo {
     }
 
     synchronized String report(String dis, String previous) {
-        return "Realme Watch 5 · v9.7 (271)\n\nVERYFIT · sesión actual\n" + basic
+        return "Realme Watch 5 · v9.8 (272)\n\nVERYFIT · sesión actual\n" + basic
                 + "\nSoC exacto y arquitectura · sin confirmar\nFirmware 02 EB · " + firmware
                 + "\n\n" + dis + "\n\nMEMORIA\nRAM y flash físicas · sin datos verificables\n"
                 + (memory == null ? historical(previous) : memory)
